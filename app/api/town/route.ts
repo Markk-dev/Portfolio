@@ -24,11 +24,11 @@ function shown(raw: unknown): string {
 }
 
 export async function POST(request: Request) {
-  const limited = tooMany(request, "town", { limit: 3000, windowMs: 60_000 }); // a classroom behind one address
+  const limited = tooMany(request, "town", { limit: 6000, windowMs: 60_000 }); // a classroom behind one address
   if (limited) return limited;
   const body = await readBody(request, 1024);
   if (body instanceof Response) return body;
-  if (pace.hit(visitorKey(request, body.visitor), { limit: 60, windowMs: 10_000 })) return Response.json({ error: "Too fast." }, { status: 429, headers: { "Retry-After": "2" } });
+  if (pace.hit(visitorKey(request, body.visitor), { limit: 90, windowMs: 10_000 })) return Response.json({ error: "Too fast." }, { status: 429, headers: { "Retry-After": "2" } });
 
   const me = unpack(body.me, W, H, monsters.length);
   if (!me) return Response.json({ error: "The request could not be read." }, { status: 400 });

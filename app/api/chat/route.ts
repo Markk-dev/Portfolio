@@ -6,10 +6,10 @@ import { addMessage, publicId, readToday, takeSendSlot, type Message } from "@/l
 const resting = () => Response.json({ error: "The chat is resting. Please try again in a minute." }, { status: 503, headers: { "Retry-After": "30" } });
 
 export async function GET(request: Request) {
-  const limited = tooMany(request, "read", { limit: 240, windowMs: 60_000 });
+  const limited = tooMany(request, "read", { limit: 1200, windowMs: 60_000 }); // a classroom behind one address
   if (limited) return limited;
   try {
-    return Response.json(await readToday(), { headers: { "Cache-Control": "no-store" } });
+    return Response.json(await readToday(Number(new URL(request.url).searchParams.get("after")) || 0), { headers: { "Cache-Control": "no-store" } });
   } catch {
     return resting();
   }

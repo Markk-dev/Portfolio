@@ -3,6 +3,7 @@
 import { usePathname, useRouter } from "next/navigation";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useCommunity } from "./Community";
+import { Stay } from "./Stay";
 
 const START = "mark:tour", SEEN = "mark.tour";
 export const startTour = () => dispatchEvent(new Event(START));
@@ -18,6 +19,7 @@ const steps: { target: string; at: [number, number]; text: string; low?: boolean
 ];
 const TYPE = 28; // milliseconds a letter
 const REST = 2300; // how long a finished text stays before the tour moves on by itself, in milliseconds
+const OPEN = 200, SHUT = 240, GONE = 420; // the bubble opens and closes, and at the end the cursor fades, in milliseconds
 const EDGE = 14; // the bubble keeps this far from the sides of the screen
 
 const find = (name: string) => [...document.querySelectorAll<HTMLElement>(`[data-tour="${name}"]`)].find((el) => el.getClientRects().length > 0);
@@ -30,15 +32,22 @@ export function Tour() {
   const [asking, setAsking] = useState(false);
   const [there, setThere] = useState(false); // the cursor has arrived, so the bubble can open
   const [typed, setTyped] = useState(0);
+  const [closing, setClosing] = useState(false); // the tour is over, and the bubble and the cursor are on their way out
+  const over = useRef(0);
   const cursor = useRef<HTMLDivElement>(null), bubble = useRef<HTMLDivElement>(null), bar = useRef<HTMLSpanElement>(null), stop = useRef<HTMLButtonElement>(null), held = useRef(false), yes = useRef<HTMLButtonElement>(null), spot = useRef({ x: 0, y: 0 });
   const { chatOpen } = useCommunity();
   const router = useRouter(), path = usePathname();
 
   const remember = () => { try { localStorage.setItem(SEEN, "1"); } catch {} };
   const skip = () => { setAsking(false); remember(); };
-  const end = useCallback(() => { setStep(null); remember(); }, []);
+  const end = useCallback(() => {
+    if (over.current) return;
+    setThere(false); setClosing(true); remember();
+    over.current = window.setTimeout(() => { over.current = 0; setStep(null); setClosing(false); }, GONE);
+  }, []);
   const go = useCallback((n: number) => { setThere(false); setTyped(0); setStep(n); }, []);
   const begin = useCallback(() => {
+    clearTimeout(over.current); over.current = 0; setClosing(false);
     setAsking(false); remember();
     spot.current = { x: innerWidth * 0.62, y: innerHeight * 0.92 };
     if (path !== "/") router.push("/");
@@ -64,8 +73,8 @@ export function Tour() {
   // The page and the cursor travel together on one slow curve. Longer trips take longer. At each stop the text types itself, rests, and the tour goes on.
   useEffect(() => {
     if (step === null) return;
-    const { target, at, low, text } = steps[step], from = { ...spot.current }, stay = (reduced() ? text.length * 30 : text.length * TYPE) + REST + (step === steps.length - 1 ? 1200 : 0);
-    let frame = 0, last = 0, gone = 0, from0 = 0, to = 0, time = 0, waited = 0, arrived = false, own = true;
+    const { target, at, low, text } = steps[step], from = { ...spot.current }, stay = OPEN + (reduced() ? text.length * 30 : text.length * TYPE) + REST + (step === steps.length - 1 ? 1200 : 0);
+    let frame = 0, last = 0, gone = 0, from0 = 0, to = 0, time = 0, waited = 0, arrived = false, own = true, up = false, shut = 0;
     const letGo = () => { own = false; waited = Math.min(waited, stay - 1800); }; // the visitor scrolls: stop steering the page, and give them a moment
     addEventListener("wheel", letGo, { passive: true }); addEventListener("touchmove", letGo, { passive: true });
     const move = (now: number) => {
@@ -90,15 +99,18 @@ export function Tour() {
       cursor.current!.style.transform = `translate(${p.x.toFixed(1)}px, ${p.y.toFixed(1)}px)`;
       cursor.current!.style.visibility = "visible";
       if (t < 1) return;
-      const b = bubble.current!, w = b.offsetWidth, h = b.offsetHeight, up = p.y + 34 + h > innerHeight - 10;
-      b.dataset.side = up ? "above" : "below";
+      const b = bubble.current!, w = b.offsetWidth, h = b.offsetHeight;
+      if (!arrived) { up = p.y + 34 + h > innerHeight - 10; b.dataset.side = up ? "above" : "below"; } // it keeps its side, so it never flips over while the page moves
       const left = Math.round(clamp(p.x + 10, EDGE, Math.max(EDGE, wide - w - EDGE)));
       b.style.setProperty("--tail", `${Math.round(clamp(p.x - left + 5, 12, w - 24) / 2) * 2}px`);
       b.style.transform = `translate(${left}px, ${Math.round(up ? p.y - h - 16 : p.y + 32)}px)`;
       if (!arrived) { arrived = true; setThere(true); if (!step) stop.current?.focus({ preventScroll: true }); }
-      if (!held.current) waited += passed;
+      if (over.current) return;
+      if (!held.current && !shut) waited += passed;
       if (bar.current) bar.current.style.scale = `${clamp(waited / stay, 0, 1).toFixed(3)} 1`;
-      if (waited >= stay) { cancelAnimationFrame(frame); if (step + 1 < steps.length) go(step + 1); else end(); }
+      // first the bubble goes back into the cursor, then the cursor sets off
+      if (waited >= stay && !shut) { shut = now; setThere(false); }
+      if (shut && now - shut >= SHUT) { if (step + 1 < steps.length) { cancelAnimationFrame(frame); go(step + 1); } else end(); }
     };
     frame = requestAnimationFrame(move);
     const key = (e: KeyboardEvent) => { if (e.key === "Escape") end(); };
@@ -110,14 +122,15 @@ export function Tour() {
     if (step === null || !there) return;
     const length = steps[step].text.length;
     if (reduced()) { setTyped(length); return; }
-    const timer = setInterval(() => setTyped((n) => { if (n >= length) clearInterval(timer); return Math.min(length, n + 1); }), TYPE);
-    return () => clearInterval(timer);
+    let timer = 0;
+    const wait = setTimeout(() => { timer = window.setInterval(() => setTyped((n) => { if (n >= length) clearInterval(timer); return Math.min(length, n + 1); }), TYPE); }, OPEN);
+    return () => { clearTimeout(wait); clearInterval(timer); };
   }, [step, there]);
 
-  if (asking)
-    return (
-      <div role="dialog" aria-modal aria-label="Guided tour" className="fixed inset-0 z-50 grid animate-[rise_300ms_ease-out] place-items-center bg-bg/80 p-5 backdrop-blur-md" onKeyDown={(e) => { if (e.key === "Escape") skip(); }}>
-        <div className="w-[300px] text-center">
+  const ask = (
+    <Stay show={asking} ms={320}>
+      <div role="dialog" aria-modal aria-label="Guided tour" className="veil fixed inset-0 z-50 grid place-items-center bg-bg/80 p-5 backdrop-blur-md" onKeyDown={(e) => { if (e.key === "Escape") skip(); }}>
+        <div className="pop w-[300px] text-center">
           <img src="/cursor/arrow@3x.png" alt="" width={22} height={32} className="mx-auto [image-rendering:pixelated]" />
           <p className="pixel mt-6 text-[24px] leading-8 text-ink">Want a quick tour?</p>
           <p className="mt-1 text-mute">My cursor will show you around.</p>
@@ -125,13 +138,16 @@ export function Tour() {
           <button type="button" onClick={skip} className="pixel mt-2 h-11 w-full text-[14px] text-dim hover:text-ink">no thanks</button>
         </div>
       </div>
-    );
-  if (step === null) return null;
+    </Stay>
+  );
+  if (step === null) return <>{ask}</>;
 
   const { text } = steps[step], hold = (on: boolean) => () => { held.current = on; };
   return (
     <>
-      <div ref={bubble} role="dialog" aria-label="Guided tour" onPointerEnter={hold(true)} onPointerLeave={hold(false)} onPointerCancel={hold(false)} className={`group fixed left-0 top-0 z-50 transition-opacity duration-200 ${there ? "opacity-100" : "pointer-events-none opacity-0"}`}>
+      {ask}
+      <div ref={bubble} role="dialog" aria-label="Guided tour" onPointerEnter={hold(true)} onPointerLeave={hold(false)} onPointerCancel={hold(false)} data-there={there ? "" : undefined} className={`group fixed left-0 top-0 z-50 ${there ? "" : "pointer-events-none"}`}>
+        <div className="speech">
         <div className="pixel-box w-[min(222px,calc(100vw-36px))] px-3 pb-2 pt-2">
           <p className="sr-only" aria-live="polite">{there ? text : ""}</p>
           {/* every letter is laid out from the start, so the lines never jump while it types */}
@@ -145,8 +161,9 @@ export function Tour() {
           </div>
         </div>
         <Tail />
+        </div>
       </div>
-      <div ref={cursor} aria-hidden className="pointer-events-none invisible fixed left-0 top-0 z-50 will-change-transform"><img src="/cursor/arrow@3x.png" alt="" width={16.5} height={24} className="max-w-none [image-rendering:pixelated]" /></div>
+      <div ref={cursor} aria-hidden data-leaving={closing ? "" : undefined} className="pointer-events-none invisible fixed left-0 top-0 z-50 will-change-transform"><img src="/cursor/arrow@3x.png" alt="" width={16.5} height={24} className="pop max-w-none [image-rendering:pixelated]" /></div>
     </>
   );
 }

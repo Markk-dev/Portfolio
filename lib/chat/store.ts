@@ -30,10 +30,21 @@ const localToday = () => {
 
 let cached: { at: number; day: string; value: Promise<Snapshot> } | null = null;
 
-/** Today's messages. Each server reads Redis at most once every 1.5 seconds, however many people are polling. */
-export function readToday(): Promise<Snapshot> {
+/** Where today's number of messages is kept. The town reads it along with everyone's place, so a new message is noticed at once. */
+export const countKey = () => key.count(chatDay());
+export const countHere = () => localToday().count;
+
+const FRESH = 700, LEAST = 120; // milliseconds
+/**
+ * Today's messages. Each server reads Redis at most once every 0.7 seconds, however many people are polling.
+ * "least" is how many messages the caller already knows of: an older copy is not good enough for them.
+ */
+export async function readToday(least = 0): Promise<Snapshot> {
   const day = chatDay();
-  if (cached && cached.day === day && Date.now() - cached.at < 1500) return cached.value;
+  if (cached && cached.day === day && Date.now() - cached.at < FRESH) {
+    const { at, value } = cached, kept = await value;
+    if (kept.count >= least || Date.now() - at < LEAST) return kept;
+  }
   const value = hasRedis()
     ? withRedis(async (r) => {
         const [rows, count] = await Promise.all([r.lRange(key.day(day), -KEEP, -1), r.get(key.count(day))]);

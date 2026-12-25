@@ -8,7 +8,9 @@ import { Icon } from "./icons";
 import { Face } from "./Sprite";
 import { Town } from "./Town";
 
-const POLL = 4000, PAUSE = 3; // seconds before the next message, the same as the server's rule
+const POLL = 2500, TOLD = 4000; // how often to look for messages. While the town runs it says when there is a new one, so nobody has to look
+const PAUSE = 3; // seconds before the next message, the same as the server's rule
+const LEAVE = 360; // the window needs this long to go away
 const ago = (at: number) => { const m = Math.floor((Date.now() - at) / 60_000); return m < 1 ? "now" : m < 60 ? `${m}m ago` : `${Math.floor(m / 60)}h ago`; };
 
 async function send(body: object) {
@@ -36,16 +38,33 @@ export function Chat() {
   const [spoken, setSpoken] = useState<Message | null>(null); // this visitor's newest message, for the town
   const [wait, setWait] = useState(0); // seconds until the next message may be sent
   const [view, setView] = useState<View>("chat"); // phones show one at a time
-  const wide = useWide();
-  const atEnd = useRef(true);
+  const [shown, setShown] = useState<false | View>(false); // like chatOpen, but it stays until the window has gone
+  const [out, setOut] = useState(false); // out of the truck and in the town
+  const wide = useWide(), phone = wide === false;
+  const atEnd = useRef(true), known = useRef(0), asking = useRef(false), told = useRef(-1e9), came = useRef(new Map<string, number>()), newest = useRef("");
   const inTruck = !me?.name && (wide || view === "play"); // new visitors give their name in the town's truck
-  const step = me && me.name && !naming ? "chat" : "name";
+  const step = me && me.name && !(naming && (wide || view === "chat")) ? "chat" : "name";
 
   useEffect(() => {
     const d = dialog.current!;
-    if (chatOpen && !d.open) { atEnd.current = true; setView(chatOpen); d.showModal(); }
-    if (!chatOpen && d.open) d.close();
+    if (chatOpen) {
+      setShown(chatOpen);
+      if (!d.open) { atEnd.current = true; setView(chatOpen); setNaming(false); d.showModal(); }
+      return;
+    }
+    if (d.open) d.close();
+    const t = setTimeout(() => setShown(false), LEAVE);
+    return () => clearTimeout(t);
   }, [chatOpen]);
+
+  // the window is as tall as what the phone's keyboard leaves free, so nothing in it is pushed out of sight
+  useEffect(() => {
+    const v = window.visualViewport, d = dialog.current!;
+    if (!shown || !v) return;
+    const fit = () => { if (Math.abs(v.scale - 1) > 0.01) return; d.style.setProperty("--high", `${Math.round(v.height)}px`); d.style.setProperty("--from", `${Math.round(v.offsetTop)}px`); };
+    fit(); v.addEventListener("resize", fit); v.addEventListener("scroll", fit);
+    return () => { v.removeEventListener("resize", fit); v.removeEventListener("scroll", fit); d.style.removeProperty("--high"); d.style.removeProperty("--from"); };
+  }, [shown]);
 
   useEffect(() => {
     const key = (e: KeyboardEvent) => { if (e.altKey && !e.ctrlKey && !e.metaKey && e.code === "KeyC") { e.preventDefault(); setChatOpen("chat"); } };
@@ -53,33 +72,46 @@ export function Chat() {
     return () => removeEventListener("keydown", key);
   }, [setChatOpen]);
 
-  const refresh = useCallback(async () => {
-    if (document.hidden) return;
+  const refresh = useCallback(async (least = known.current) => {
+    if (document.hidden || asking.current) return;
+    asking.current = true;
     try {
-      const res = await fetch("/api/chat", { cache: "no-store" }), data = await res.json();
+      const res = await fetch(`/api/chat?after=${least}`, { cache: "no-store", signal: AbortSignal.timeout(8000) }), data = await res.json();
       if (!res.ok) throw new Error(data.error);
+      known.current = data.count;
+      // what was said while the window is open comes in with a movement. What was already there does not
+      for (const m of data.messages as Message[]) if (!came.current.has(m.id)) came.current.set(m.id, newest.current ? performance.now() : -1e9);
+      newest.current = data.messages.at(-1)?.id ?? "none";
       setMessages(data.messages); setCount(data.count); setError((e) => (e.startsWith("The chat is") ? "" : e));
     } catch { setMessages((m) => m ?? []); setError("The chat is resting. It will be back shortly."); }
+    asking.current = false;
   }, []);
+  /** The town hears how many messages there are along with everyone's steps. */
+  const hear = useCallback((n: number) => { told.current = performance.now(); if (n !== known.current) void refresh(n); }, [refresh]);
 
   useEffect(() => {
     if (!chatOpen) return;
     refresh();
-    const timer = setInterval(refresh, POLL);
-    document.addEventListener("visibilitychange", refresh);
-    return () => { clearInterval(timer); document.removeEventListener("visibilitychange", refresh); };
+    const look = () => void refresh(), timer = setInterval(() => { if (performance.now() - told.current > TOLD) look(); }, POLL);
+    document.addEventListener("visibilitychange", look);
+    return () => { clearInterval(timer); document.removeEventListener("visibilitychange", look); };
   }, [chatOpen, refresh]);
 
   // stay on the newest message unless the reader has scrolled up
-  const last = messages?.at(-1)?.id;
+  const last = messages?.at(-1)?.id, bottom = useRef("");
   useEffect(() => { if (wait > 0) { const t = setTimeout(() => { setWait(wait - 1); if (wait === 1) setError(""); }, 1000); return () => clearTimeout(t); } }, [wait]);
   useEffect(() => {
     const el = list.current;
     if (!el || !last) return;
-    if (atEnd.current) el.scrollTop = el.scrollHeight; else setFresh(true);
+    if (!atEnd.current) { setFresh(true); return; }
+    // the list moves up to make room for a new message, instead of jumping
+    const rows = el.querySelector("ol")!, foot = (li?: HTMLElement | null) => (li ? li.offsetTop + li.offsetHeight : 0), from = foot(rows.querySelector<HTMLElement>(`[data-id="${bottom.current}"]`)), by = from ? foot(rows.lastElementChild as HTMLElement) - from : 0;
+    el.scrollTop = el.scrollHeight; bottom.current = last;
+    if (by > 0 && by < 400 && !matchMedia("(prefers-reduced-motion: reduce)").matches) rows.animate([{ transform: `translateY(${by}px)` }, { transform: "none" }], { duration: 360, easing: "cubic-bezier(.16, 1, .3, 1)" });
   }, [last, step, chatOpen, view, wide]);
 
-  useEffect(() => { if (chatOpen === "chat") field.current?.focus(); }, [chatOpen, step]);
+  // with a mouse the field is ready to type in. On a phone that would throw the keyboard up unasked
+  useEffect(() => { if (chatOpen === "chat" && matchMedia("(pointer: fine)").matches) field.current?.focus(); }, [chatOpen, step]);
 
   const shuffle = () => {
     const pick = new Set<number>(me ? [me.face] : []);
@@ -105,6 +137,7 @@ export function Chat() {
     const res = await send({ visitor: me.visitor, name: me.name, face: me.face, text });
     setBusy(false);
     if (!res.ok) { setWait(Math.min(res.wait, 999)); return setError(res.error); }
+    came.current.set(res.data.message.id, performance.now()); newest.current = res.data.message.id;
     setWait(PAUSE); setSpoken(res.data.message); atEnd.current = true; setText(""); setCount((n) => n + 1);
     setMessages((m) => [...(m ?? []).filter((x) => x.id !== res.data.message.id), res.data.message]);
   };
@@ -121,8 +154,8 @@ export function Chat() {
           </div>
           <p className={`flex h-9 items-center gap-2 font-mono text-[12px] text-mute ${view === "play" ? "max-lg:hidden" : ""}`}><Icon name="chat" />{count} {count === 1 ? "message" : "messages"} today</p>
 
-          {chatOpen && wide === false && view === "play" && <div className="min-h-0 flex-1 pt-1"><Town messages={messages} spoken={spoken} focus={chatOpen === "play"} /></div>}
-          <div className={`relative min-h-0 flex-1 ${view === "play" ? "max-lg:hidden" : ""}`}>
+          {shown && phone && view === "play" && <div className="veil min-h-0 flex-1 pt-1"><Town messages={messages} spoken={spoken} focus={shown === "play"} onSaid={hear} onScene={(s) => setOut(s === "town")} /></div>}
+          <div className={`veil relative min-h-0 flex-1 ${view === "play" ? "max-lg:hidden" : ""}`}>
             <div
               ref={list} tabIndex={0} role="log" aria-label="Messages from today"
               onScroll={(e) => { const el = e.currentTarget; atEnd.current = el.scrollHeight - el.scrollTop - el.clientHeight < 40; if (atEnd.current) setFresh(false); }}
@@ -131,7 +164,7 @@ export function Chat() {
               <ol className="flex min-h-full flex-col justify-end gap-3.5 pb-2 pt-10">
                 {messages?.length === 0 && !error && <li className="mono text-dim">No messages yet today. Say the first hello.</li>}
                 {messages?.map((m) => (
-                  <li key={m.id} className="flex items-end gap-2.5">
+                  <li key={m.id} data-id={m.id} className={`flex items-end gap-2.5 ${performance.now() - (came.current.get(m.id) ?? -1e9) < 1500 ? "pop pop-left" : ""}`}>
                     <Face n={m.face} size={40} />
                     <div className="min-w-0">
                       <p className="mb-1 truncate pl-1 font-mono text-[11px] leading-4 text-dim"><span className="pixel text-[12px] text-ink">{m.name}</span>{m.place && ` · ${m.place}`} · <time dateTime={new Date(m.at).toISOString()} suppressHydrationWarning>{ago(m.at)}</time></p>
@@ -144,9 +177,22 @@ export function Chat() {
             {fresh && <button type="button" onClick={() => { const el = list.current!; el.scrollTo({ top: el.scrollHeight, behavior: "smooth" }); }} className="absolute bottom-3 left-1/2 -translate-x-1/2 rounded-full bg-ink px-3 py-1.5 font-mono text-[11px] text-bg">new messages ↓</button>}
           </div>
 
-          <div className={`pt-5 ${view === "play" ? "max-lg:pt-1" : ""}`}>
-            {inTruck ? (
-              <p className={`flex items-center gap-3 leading-5 text-mute ${view === "play" ? "max-lg:hidden" : ""}`}><Face n={me?.face ?? 0} size={40} />This is you in the chat. Give your name in the truck to join.</p>
+          <div className={phone ? "pt-2" : "pt-5"}>
+            {phone ? (
+              // phones get one short box. In the town it appears once the visitor is out of the truck
+              (view === "chat" || (out && me?.name)) && (
+                <form key={view} onSubmit={step === "name" ? saveName : say} className="rise-in flex items-center gap-2">
+                  {view === "chat" && me && <button type="button" disabled={!me.name} onClick={() => { setName(me.name); setNaming((v) => !v); setError(""); }} aria-label={me.name ? `Chatting as ${me.name}. Change name` : "Your character"} className="shrink-0"><Face n={me.face} size={36} /></button>}
+                  <span className="pixel-box flex min-w-0 flex-1 items-center pl-3 pr-1">
+                    {step === "name"
+                      ? <input key="name" ref={field} value={name} onChange={(e) => setName(e.target.value)} maxLength={NAME_MAX} aria-label="Your name" aria-describedby="chat-error" autoComplete="nickname" enterKeyHint="go" placeholder="your name…" className={input} />
+                      : <input key="text" ref={field} value={text} onChange={(e) => setText(e.target.value)} maxLength={TEXT_MAX} aria-label="Your message" aria-describedby="chat-error" autoComplete="off" enterKeyHint="send" placeholder="say something…" className={input} />}
+                    <button disabled={busy || (step === "name" ? !name.trim() : wait > 0 || !text.trim())} className="pixel h-11 min-w-[52px] shrink-0 px-2 text-[14px] text-ink transition-opacity disabled:opacity-40">{step === "name" ? (me?.name ? "save" : "join") : wait > 0 ? `${wait}s` : "send"}</button>
+                  </span>
+                </form>
+              )
+            ) : inTruck ? (
+              <p className="flex items-center gap-3 leading-5 text-mute"><Face n={me?.face ?? 0} size={40} />This is you in the chat. Give your name in the truck to join.</p>
             ) : step === "name" ? (
               <form onSubmit={saveName}>
                 <p className="mono flex items-center gap-4 text-dim"><span id="pick">pick a character, then a name</span><button type="button" onClick={shuffle} className="-my-3 h-11 text-mute hover:text-ink">shuffle</button></p>
@@ -167,11 +213,11 @@ export function Chat() {
                 </div>
               </form>
             )}
-            <p id="chat-error" role="alert" className="min-h-5 text-[13px] leading-5 text-ink">{error}</p>
+            <p id="chat-error" role="alert" className={`text-[13px] leading-5 text-ink ${phone ? "empty:hidden" : "min-h-5"}`}>{error}</p>
           </div>
         </section>
 
-        {chatOpen && wide && <aside aria-label="Town" className="h-[min(580px,90dvh)]"><Town messages={messages} spoken={spoken} focus={chatOpen === "play"} onTalk={() => field.current?.focus()} /></aside>}
+        {shown && wide && <aside aria-label="Town" className="veil h-[min(580px,90dvh)]"><Town messages={messages} spoken={spoken} focus={shown === "play"} onSaid={hear} onTalk={() => field.current?.focus()} /></aside>}
       </div>
     </dialog>
   );

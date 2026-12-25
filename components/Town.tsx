@@ -16,8 +16,13 @@ import { partnerLine, talks, type Guest, type Talk } from "@/lib/town/talk";
 import type { Player } from "@/lib/town/wire";
 import { useCommunity } from "./Community";
 import { Ball, Beast, EmeraldAnimSprite, Face, Passerby } from "./Sprite";
+import { Stay } from "./Stay";
 
-const STORE = "mark.town.3", PREV_STORE = "mark.town.2", TOGETHER = 260, ALONE = 2500;
+const STORE = "mark.town.3", PREV_STORE = "mark.town.2";
+// how often this browser tells the others where it is, in milliseconds: while somebody moves, while everyone stands still, and while nobody else is here
+const TOGETHER = 200, STILL = 500, ALONE = 1500;
+const SOONEST = 140; // a step is sent at once, but never sooner than this after the last one
+const DOZING = 120_000; // whoever has not moved for this long is asked for less often
 const KEYS: Record<string, Dir> = { ArrowDown: 0, KeyS: 0, ArrowLeft: 1, KeyA: 1, ArrowRight: 2, KeyD: 2, ArrowUp: 3, KeyW: 3 };
 
 export const townLook = (): Look => {
@@ -47,7 +52,7 @@ function load(): Save | null {
 }
 
 /** A small town everyone on the site shares. Walk around, meet people, and look for Pokémon in the tall grass. */
-export function Town({ messages, spoken, focus, onTalk }: { messages: Message[] | null; spoken: Message | null; focus: boolean; onTalk?: () => void }) {
+export function Town({ messages, spoken, focus, onTalk, onScene, onSaid }: { messages: Message[] | null; spoken: Message | null; focus: boolean; onTalk?: () => void; onScene?: (s: "truck" | "town") => void; onSaid?: (count: number) => void }) {
   const { me, you, update, setChatOpen } = useCommunity();
   const canvas = useRef<HTMLCanvasElement>(null), box = useRef<HTMLDivElement>(null), town = useRef<Engine | null>(null), who = useRef(me);
   const [save, setSave] = useState<Save>(NEW);
@@ -61,6 +66,7 @@ export function Town({ messages, spoken, focus, onTalk }: { messages: Message[] 
   const [moved, setMoved] = useState(false);
   const [failed, setFailed] = useState(false);
   who.current = me;
+  const tell = useRef({ onScene, onSaid }); tell.current = { onScene, onSaid };
   const met = useRef<Record<string, number>>({}), mine = useRef(save); mine.current = save;
   const chat = (id: string) => {
     const g: Guest = { name: who.current?.name || "friend", team: mine.current.team, balls: mine.current.balls, seen: met.current[id] ?? 0 };
@@ -87,6 +93,8 @@ export function Town({ messages, spoken, focus, onTalk }: { messages: Message[] 
       setSave(saved);
       try { localStorage.setItem(STORE, JSON.stringify(saved)); } catch {}
     }
+    tell.current.onScene?.(truck ? "truck" : "town");
+    let stir = () => {};
     hurryUp();
     loadTown().then((art) => {
       if (stopped) return;
@@ -96,21 +104,37 @@ export function Town({ messages, spoken, focus, onTalk }: { messages: Message[] 
         pet: openSlot,
         meet: setMeet,
         save: (s) => { setSave(s); try { localStorage.setItem(STORE, JSON.stringify(s)); } catch {} },
-        scene: (s) => { setScene(s); if (s === "town") { box.current?.focus({ preventScroll: true }); setTimeout(() => { if (!stopped) chat("mark"); }, 1500); } },
+        stir: () => stir(),
+        scene: (s) => { setScene(s); tell.current.onScene?.(s); if (s === "town") { box.current?.focus({ preventScroll: true }); setTimeout(() => { if (!stopped) chat("mark"); }, 1500); } },
       }, { name: who.current!.name || "guest", face: who.current!.face, save: saved ?? NEW, truck }));
       setScene(truck ? "truck" : "town");
       if (!truck && focus) box.current?.focus({ preventScroll: true });
+      let others = 0, began = 0, asking = false, misses = 0, lively = 0, moved = performance.now(), before = "";
       const sync = async () => {
-        let others = 0;
+        clearTimeout(timer);
         const m = who.current, mine = t.pack();
-        if (m && mine && !document.hidden) try {
-          const res = await fetch("/api/town", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ visitor: m.visitor, name: m.name, face: m.face, since, me: mine }) });
-          if (!res.ok) throw new Error();
-          const { you, players } = (await res.json()) as { you: string; players: Player[] }, rest = players.filter((p) => p.id !== you);
-          if (stopped) return;
-          t.hear(rest); others = rest.length; setPeople(others + 1);
-        } catch { if (!stopped) { t.hear([]); setPeople(1); } }
-        if (!stopped) timer = window.setTimeout(sync, mine ? (others ? TOGETHER : ALONE) : 400);
+        began = performance.now();
+        if (m && mine && !document.hidden) {
+          asking = true;
+          try {
+            const res = await fetch("/api/town", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ visitor: m.visitor, name: m.name, face: m.face, since, me: mine }), signal: AbortSignal.timeout(4000) });
+            if (!res.ok) throw new Error();
+            const { you, players, said } = (await res.json()) as { you: string; players: Player[]; said?: number }, rest = players.filter((p) => p.id !== you);
+            if (stopped) return;
+            const places = rest.map((p) => `${p.id}${p.n}.${p.a}`).join();
+            if (places !== before) { before = places; lively = performance.now(); }
+            t.hear(rest); others = rest.length; misses = 0; setPeople(others + 1);
+            if (said !== undefined) tell.current.onSaid?.(said);
+          } catch { if (!stopped && ++misses > 2) { t.hear([]); others = 0; setPeople(1); } } // one lost answer on a train is no reason for everyone to vanish
+          asking = false;
+        }
+        if (stopped) return;
+        const now = performance.now(), every = !mine ? 400 : !others || document.hidden || now - moved > DOZING ? ALONE : now - lively < 6000 ? TOGETHER : STILL;
+        timer = window.setTimeout(sync, Math.max(40, every - (now - began)));
+      };
+      stir = () => {
+        moved = lively = performance.now();
+        if (others && !asking) { clearTimeout(timer); timer = window.setTimeout(sync, Math.max(0, SOONEST - (moved - began))); }
       };
       sync();
     }).catch(() => { if (!stopped) setFailed(true); });
@@ -130,9 +154,9 @@ export function Town({ messages, spoken, focus, onTalk }: { messages: Message[] 
     heard.current = new Set(messages.map((m) => m.id));
   }, [messages, you, spoken]);
 
-  const endTalk = useCallback(() => { setTalk(null); town.current?.done(); box.current?.focus({ preventScroll: true }); }, []);
+  const endTalk = useCallback(() => { setTalk(null); town.current?.done(); take(box.current); }, []);
   const next = useCallback(() => { if (talk && talk.page < talk.talk.pages.length - 1) setTalk({ ...talk, page: talk.page + 1 }); else endTalk(); }, [talk, endTalk]);
-  useEffect(() => { if (!meet) box.current?.focus({ preventScroll: true }); }, [meet === null]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { if (!meet) take(box.current); }, [meet === null]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // the newest key held wins, so changing direction feels immediate
   const down = useRef<string[]>([]);
@@ -163,15 +187,15 @@ export function Town({ messages, spoken, focus, onTalk }: { messages: Message[] 
     <div
       ref={box} tabIndex={0} role="application" aria-label="My Town, a small town to explore. Arrow keys walk, Shift runs, Space talks and acts."
       onKeyDown={(e) => key(e, true)} onKeyUp={(e) => key(e, false)} onBlur={(e) => { if (!e.currentTarget.contains(e.relatedTarget)) release(); }}
-      className="relative h-full select-none outline-none [-webkit-touch-callout:none]"
+      className="town relative h-full select-none outline-none [-webkit-touch-callout:none]"
     >
       <canvas ref={canvas} aria-hidden className="absolute inset-x-0 bottom-0 top-5 h-[calc(100%-20px)] w-full touch-none [image-rendering:pixelated]" onPointerDown={(e) => { box.current?.focus({ preventScroll: true }); if (talk) next(); else if (slot !== null) setSlot(null); else if (wardrobe) setWardrobe(false); else { town.current?.tap(e.clientX, e.clientY); setMoved(true); } }} />
-      {scene === "" && <p className="absolute inset-0 grid place-items-center font-mono text-[12px] text-dim">{failed ? "The town could not load. Please try again later." : "loading the town…"}</p>}
-      {scene === "truck" && <TruckForm onTry={(name, face) => { update({ face }); town.current?.become(name.trim(), face); }} onReady={(name, face) => { update({ name, face }); setScene("leaving"); town.current?.leaveTruck(name, face); }} />}
+      {scene === "" && <p className="veil absolute inset-0 grid place-items-center font-mono text-[12px] text-dim">{failed ? "The town could not load. Please try again later." : "loading the town…"}</p>}
+      <Stay show={scene === "truck"} ms={430}><TruckForm onTall={(px) => town.current?.under(px)} onTry={(name, face) => { update({ face }); town.current?.become(name.trim(), face); }} onReady={(name, face) => { update({ name, face }); setScene("leaving"); town.current?.leaveTruck(name, face); }} /></Stay>
 
       {inTown && (
         <>
-          <div className="absolute left-1/2 top-0 flex w-max max-w-full -translate-x-1/2 flex-wrap items-center justify-center gap-x-3 gap-y-1">
+          <div className="veil absolute left-1/2 top-0 flex w-max max-w-full -translate-x-1/2 flex-wrap items-center justify-center gap-x-3 gap-y-1">
             {me && (
               <button
                 type="button"
@@ -213,14 +237,18 @@ export function Town({ messages, spoken, focus, onTalk }: { messages: Message[] 
               <span aria-hidden className="flex gap-[2px]">{[0, 1, 2, 3, 4].map((i) => <span key={i} className={`h-2.5 w-1.5 ${luckOf(save.luck) * 5 > i + 0.02 ? "bg-ink" : "bg-edge"}`} />)}</span>
             </span>
           </div>
-          {people > 1 && <p className="absolute right-0 top-8 px-2 font-mono text-[11px] leading-6 text-mute max-sm:top-[62px]">{people} here</p>}
-          {moved && !open && <a href="/town/CREDITS.txt" target="_blank" className="absolute bottom-0 left-1/2 -translate-x-1/2 px-1.5 font-mono text-[10px] leading-5 text-mute hover:text-ink">art credits</a>}
-          {!moved && !open && <p className="pointer-events-none absolute bottom-0 left-1/2 -translate-x-1/2 whitespace-nowrap px-3 font-mono text-[11px] leading-5 text-mute [@media(pointer:coarse)]:hidden">arrows to walk · shift to run · space to act{onTalk && " · t to chat"}</p>}
-          {!open && <Pad press={(dir) => { if (dir !== null) setMoved(true); town.current?.press(dir); }} act={() => town.current?.act()} />}
+          <Stay show={people > 1} ms={300}><p className="veil absolute right-0 top-8 px-2 font-mono text-[11px] leading-6 text-mute max-sm:top-[62px]">{people} here</p></Stay>
+          {moved && !open && <a href="/town/CREDITS.txt" target="_blank" className="veil absolute bottom-0 left-1/2 -translate-x-1/2 px-1.5 font-mono text-[10px] leading-5 text-mute hover:text-ink">art credits</a>}
+          {!moved && !open && (
+            <p className="veil pointer-events-none absolute bottom-0 left-1/2 -translate-x-1/2 whitespace-nowrap px-3 font-mono text-[11px] leading-5 text-mute">
+              <span className="[@media(pointer:coarse)]:hidden">arrows to walk · shift to run · space to act{onTalk && " · t to chat"}</span>
+              <span className="hidden [@media(pointer:coarse)]:inline">tap to walk · tap someone to talk</span>
+            </p>
+          )}
         </>
       )}
 
-      {talk && (
+      <Stay show={Boolean(talk)}>{talk && (
         <Box label={talk.talk.who}>
           <div className="flex items-start gap-3">
             {talk.talk.look !== undefined && (
@@ -235,11 +263,11 @@ export function Town({ messages, spoken, focus, onTalk }: { messages: Message[] 
           </div>
           <Choices>
             {talk.talk.link && talk.page === talk.talk.pages.length - 1 && (talk.talk.link.href.startsWith("/") ? <Link data-choice href={talk.talk.link.href} onClick={() => { endTalk(); setChatOpen(false); }} className={choice}>{talk.talk.link.label} →</Link> : <a data-choice href={talk.talk.link.href} className={choice}>{talk.talk.link.label} →</a>)}
-            <button data-choice autoFocus key={talk.page} ref={(b) => b?.focus({ preventScroll: true })} type="button" onClick={next} className={choice}>{talk.page < talk.talk.pages.length - 1 ? "next" : "close"}</button>
+            <button data-choice key={talk.page} ref={take} type="button" onClick={next} className={choice}>{talk.page < talk.talk.pages.length - 1 ? "next" : "close"}</button>
           </Choices>
         </Box>
-      )}
-      {meet && beast && (
+      )}</Stay>
+      <Stay show={Boolean(meet)}>{meet && beast && (
         <Box label={`A wild ${beast.name}`}>
           <div className="flex items-center gap-3">
             <span className="pixel-box relative grid size-[56px] shrink-0 place-items-center overflow-hidden bg-raise">
@@ -279,7 +307,7 @@ export function Town({ messages, spoken, focus, onTalk }: { messages: Message[] 
               )}
               {meet.phase === "choose" && (
                 <Choices left>
-                  <button data-choice ref={(b) => b?.focus({ preventScroll: true })} type="button" onClick={() => town.current?.throwBall()} className={`${choice} flex items-center gap-2`}>
+                  <button data-choice ref={take} type="button" onClick={() => town.current?.throwBall()} className={`${choice} flex items-center gap-2`}>
                     <Ball size={14} />catch <span className="opacity-65">{Math.round(CATCH[beast.rarity] * 100)}%</span>
                   </button>
                   <button data-choice type="button" onClick={() => town.current?.leave()} className={choice}>run away</button>
@@ -288,8 +316,8 @@ export function Town({ messages, spoken, focus, onTalk }: { messages: Message[] 
             </div>
           </div>
         </Box>
-      )}
-      {wardrobe && me && !meet && !talk && (
+      )}</Stay>
+      <Stay show={wardrobe && !meet && !talk}>{wardrobe && me && !meet && !talk && (
         <Box label="Choose your character">
           <div className="flex items-center gap-3">
             <span className="pixel-box grid size-[52px] shrink-0 place-items-end justify-center overflow-hidden bg-raise">
@@ -322,8 +350,8 @@ export function Town({ messages, spoken, focus, onTalk }: { messages: Message[] 
             ))}
           </div>
         </Box>
-      )}
-      {slot !== null && inspected && !meet && !talk && !wardrobe && (
+      )}</Stay>
+      <Stay show={Boolean(slot !== null && inspected && !meet && !talk && !wardrobe)}>{slot !== null && inspected && !meet && !talk && !wardrobe && (
         <Box label={inspected.name}>
           <div className="flex items-start gap-3">
             <span className="pixel-box grid size-[60px] shrink-0 place-items-center overflow-hidden bg-raise">
@@ -342,7 +370,7 @@ export function Town({ messages, spoken, focus, onTalk }: { messages: Message[] 
               <Choices left>
                 <button
                   data-choice
-                  ref={(b) => b?.focus({ preventScroll: true })}
+                  ref={take}
                   type="button"
                   onClick={() => { setPetCount((c) => c + 1); town.current?.cheer(slot); }}
                   className={choice}
@@ -355,14 +383,16 @@ export function Town({ messages, spoken, focus, onTalk }: { messages: Message[] 
             </div>
           </div>
         </Box>
-      )}
+      )}</Stay>
     </div>
   );
 }
 
+/** Moves the keyboard focus here, unless somebody is writing a message. */
+const take = (el: HTMLElement | null) => { if (el && document.activeElement?.tagName !== "INPUT") el.focus({ preventScroll: true }); };
 const choice = "pixel h-8 px-2.5 text-[12.5px] [@media(pointer:coarse)]:h-10 text-soft outline-none hover:bg-ink hover:text-bg focus:bg-ink focus:text-bg";
 const Choices = ({ children, left }: { children: React.ReactNode; left?: boolean }) => <div className={`mt-1 flex gap-1 ${left ? "" : "-mr-1.5 justify-end"}`}>{children}</div>;
-const Box = ({ label, children }: { label: string; children: React.ReactNode }) => <div role="group" aria-label={label} className="pixel-box absolute inset-x-3 bottom-3 mx-auto max-w-[396px] animate-[rise_180ms_ease-out] px-3 pb-1.5 pt-2.5">{children}</div>;
+const Box = ({ label, children }: { label: string; children: React.ReactNode }) => <div role="group" aria-label={label} className="pixel-box pop absolute inset-x-3 bottom-3 mx-auto max-w-[396px] px-3 pb-1.5 pt-2.5">{children}</div>;
 
 /** Text that types itself. Every letter has its place from the start, so lines never jump. */
 function Typed({ text, className = "" }: { text: string; className?: string }) {
@@ -372,8 +402,11 @@ function Typed({ text, className = "" }: { text: string; className?: string }) {
 }
 
 /** In the back of the moving truck: a name and a character, before the door opens. */
-function TruckForm({ onReady, onTry }: { onReady: (name: string, face: number) => void; onTry: (name: string, face: number) => void }) {
+function TruckForm({ onReady, onTry, onTall }: { onReady: (name: string, face: number) => void; onTry: (name: string, face: number) => void; onTall: (px: number) => void }) {
   const { me } = useCommunity();
+  const form = useRef<HTMLFormElement>(null);
+  // the truck stays in what this form leaves free, also while the keyboard is open
+  useEffect(() => { const el = form.current!, size = new ResizeObserver(() => onTall(el.offsetHeight + 10)); size.observe(el); return () => size.disconnect(); }, []); // eslint-disable-line react-hooks/exhaustive-deps
   const [name, setName] = useState(me?.name ?? ""), [face, setFace] = useState(me?.face ?? 0), [error, setError] = useState(""), [busy, setBusy] = useState(false);
   // the character in the truck, and the one in the chat, change along with the form
   useEffect(() => { onTry(name, face); }, [name, face]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -389,7 +422,7 @@ function TruckForm({ onReady, onTry }: { onReady: (name: string, face: number) =
     setBusy(false);
   };
   return (
-    <form onSubmit={go} className="pixel-box absolute inset-x-3 bottom-2 mx-auto max-w-[432px] animate-[rise_300ms_ease-out] px-3.5 pb-2.5 pt-2.5">
+    <form ref={form} onSubmit={go} className="pixel-box board absolute inset-x-3 bottom-2 mx-auto max-w-[432px] px-3.5 pb-2.5 pt-2.5">
       <div className="flex items-center gap-3">
         <span className="pixel-box grid size-[52px] shrink-0 place-items-end justify-center overflow-hidden bg-raise">
           <Passerby look={face} />
@@ -407,34 +440,15 @@ function TruckForm({ onReady, onTry }: { onReady: (name: string, face: number) =
         </div>
       </div>
       <p id="truck-error" role="alert" className="text-[12.5px] leading-5 text-ink empty:hidden">{error}</p>
-      <div role="radiogroup" aria-label="Your character" className="mt-2 grid grid-cols-9 gap-px">
-        {offered(me?.face).map((i) => (
-          <button key={i} type="button" role="radio" aria-checked={face === i} aria-label={acts[i].name} title={acts[i].name} onClick={() => setFace(i)} className={`grid h-[40px] place-items-center overflow-hidden ${face === i ? "bg-line outline-2 -outline-offset-2 outline-ink" : "opacity-80 hover:bg-lift hover:opacity-100"}`}>
-            <Face n={i} size={40} plain />
-          </button>
-        ))}
+      <div className="folds">
+        <div role="radiogroup" aria-label="Your character" className="grid grid-cols-9 gap-px">
+          {offered(me?.face).map((i) => (
+            <button key={i} type="button" role="radio" aria-checked={face === i} aria-label={acts[i].name} title={acts[i].name} onClick={() => setFace(i)} className={`mt-2 grid h-[40px] place-items-center overflow-hidden [&:nth-child(n+10)]:mt-0 ${face === i ? "bg-line outline-2 -outline-offset-2 outline-ink" : "opacity-80 hover:bg-lift hover:opacity-100"}`}>
+              <Face n={i} size={40} plain />
+            </button>
+          ))}
+        </div>
       </div>
     </form>
-  );
-}
-
-/** A direction pad and an action button, for touch screens. */
-function Pad({ press, act }: { press: (dir: Dir | null) => void; act: () => void }) {
-  const [on, setOn] = useState<Dir | null>(null);
-  const aim = (e: React.PointerEvent<HTMLDivElement>) => {
-    const b = e.currentTarget.getBoundingClientRect(), x = e.clientX - b.left - b.width / 2, y = e.clientY - b.top - b.height / 2;
-    const dir: Dir | null = Math.hypot(x, y) < 9 ? null : Math.abs(x) > Math.abs(y) ? (x > 0 ? 2 : 1) : y > 0 ? 0 : 3;
-    if (dir !== on) { setOn(dir); press(dir); }
-  };
-  const end = () => { setOn(null); press(null); };
-  useEffect(() => () => press(null), []); // eslint-disable-line react-hooks/exhaustive-deps
-  const arm = (dir: Dir) => `absolute bg-bg/85 ${on === dir ? "bg-ink!" : ""}`;
-  return (
-    <div className="hidden [@media(pointer:coarse)]:block">
-      <div aria-hidden className="absolute bottom-3 left-3 size-[126px] touch-none" onPointerDown={(e) => { e.currentTarget.setPointerCapture(e.pointerId); aim(e); }} onPointerMove={(e) => { if (e.currentTarget.hasPointerCapture(e.pointerId)) aim(e); }} onPointerUp={end} onPointerCancel={end}>
-        <span className={`${arm(3)} left-[42px] top-0 size-[42px]`} /><span className={`${arm(1)} left-0 top-[42px] size-[42px]`} /><span className="absolute left-[42px] top-[42px] size-[42px] bg-bg/85" /><span className={`${arm(2)} right-0 top-[42px] size-[42px]`} /><span className={`${arm(0)} bottom-0 left-[42px] size-[42px]`} />
-      </div>
-      <button type="button" onClick={act} aria-label="Talk or act" className="pixel absolute bottom-9 right-5 size-16 touch-manipulation rounded-full bg-bg/85 text-[20px] text-ink active:bg-ink active:text-bg">A</button>
-    </div>
   );
 }

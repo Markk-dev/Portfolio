@@ -53,6 +53,8 @@ type Hooks = {
   meet?: (m: Meet | null) => void;
   save?: (s: Save) => void;
   scene?: (s: "truck" | "town") => void;
+  /** The visitor took a step or did something, so the others should hear of it. */
+  stir?: () => void;
 };
 
 const TREES = new Set(["spruce", "round", "slim", "palm"]);
@@ -77,6 +79,12 @@ type Someone = {
   cat?: number;
   /** Only passing through: their name shows when you are near. */
   passing?: boolean;
+  /** The bubble over their head, since when it is there, and since when it is on its way out. */
+  puff?: { text: string; at: number; gone: number };
+  /** How much of their name shows, from 0 to 1. */
+  tag?: number;
+  /** Another visitor: when they came, and when they left. */
+  met?: number; left?: number;
 };
 type Place = readonly [x: number, y: number, dir: Dir];
 type Local = Someone & { home: { x: number; y: number; roam: number }; rest: number; way: Spot[]; aim: Place | null; there: boolean; waits: number; settled: number;
@@ -108,6 +116,9 @@ const dayOf = (t: Date) => Math.floor((t.getTime() - t.getTimezoneOffset() * 60_
 const towards = (ax: number, ay: number, bx: number, by: number): Dir => (Math.abs(bx - ax) > Math.abs(by - ay) ? (bx > ax ? 2 : 1) : by > ay ? 0 : 3);
 const clamp = (n: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, n));
 const smooth = (t: number) => { const q = clamp(t, 0, 1); return q * q * (3 - 2 * q); };
+/** Goes a little too far and settles, like something that pops up. */
+const spring = (t: number) => { const q = clamp(t, 0, 1) - 1; return 1 + 2.9 * q * q * q + 1.9 * q * q; };
+const POP_IN = 300, POP_OUT = 220, NAME_FADE = 220, COME = 420; // milliseconds
 
 /** Runs the town on a canvas. Without a visitor it is a quiet view that drifts from place to place. */
 export function openTown(canvas: HTMLCanvasElement, art: Art, hooks: Hooks, visitor?: { name: string; face: number; save: Save; truck: boolean }) {
@@ -178,13 +189,13 @@ export function openTown(canvas: HTMLCanvasElement, art: Art, hooks: Hooks, visi
     for (const [line, dx] of [[-camX * scale, 1], [(W * TILE - camX) * scale, -1]]) { if (dx > 0 ? line + far <= 0 : line - far >= canvas.width) continue; g.fillStyle = soften(g.createLinearGradient(line, 0, line + far * dx, 0), 0, 1, true); g.fillRect(0, 0, canvas.width, canvas.height); }
     g.globalCompositeOperation = "source-over";
   };
-  const cut = (mask: HTMLCanvasElement, x: number, y: number) => { g.globalCompositeOperation = "destination-out"; g.drawImage(mask, x, y); g.globalCompositeOperation = "source-over"; };
   let roomEdge: HTMLCanvasElement | null = null;
 
   const resize = (wanted?: number) => {
     const box = canvas.getBoundingClientRect(), across = wanted ?? (box.width < 520 ? 240 : visitor ? 290 : 330), dpr = Math.min(3, devicePixelRatio || 1), w = Math.max(1, Math.round(box.width * dpr)), h = Math.max(1, Math.round(box.height * dpr));
     if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; }
-    scale = Math.max(1, Math.round(w / across)); vw = w / scale; vh = h / scale;
+    const tall = vh; scale = Math.max(1, Math.round(w / across)); vw = w / scale; vh = h / scale;
+    if (scene === "town" && me && tall) dip += (vh - tall) / 2; // when the keyboard opens the view stays where it is, and then glides
     dark.width = Math.ceil(vw) + 1; dark.height = Math.ceil(vh) + 1;
     const n = Math.max(3, Math.round(4 * dpr)), dot = document.createElement("canvas"); dot.width = dot.height = n;
     const v = dot.getContext("2d")!, px = v.createImageData(n, n);
@@ -347,7 +358,7 @@ export function openTown(canvas: HTMLCanvasElement, art: Art, hooks: Hooks, visi
     s.dir = towards(s.x, s.y, x, y);
     if (s.dir === 1 || s.dir === 2) s.lookX = s.dir;
     s.fx = s.x; s.fy = s.y; s.x = x; s.y = y; s.t = 0; s.pace = pace; s.foot ^= 1; s.steps++;
-    if (s === me) startleSocial(now);
+    if (s === me) { startleSocial(now); hooks.stir?.(); }
     if (pace <= RUN && !inTall(prevX, prevY) && !inShore(prevX, prevY)) {
       const [dx, dy] = STEP[s.dir];
       dusts.push({ x: prevX * TILE + 8 - dx * 3, y: prevY * TILE + 13 - dy * 2, dx: -dx * 4, dy: -dy * 2, at: now });
@@ -456,7 +467,7 @@ export function openTown(canvas: HTMLCanvasElement, art: Art, hooks: Hooks, visi
     }
     if (pickUp(x, y, now)) return;
     if (now - me.act < ACT) return;
-    me.act = now; me.acts++;
+    me.act = now; me.acts++; hooks.stir?.();
     for (const l of locals) if (l.cat === undefined && !l.inside && Math.abs(l.x - me.x) + Math.abs(l.y - me.y) < 5) { l.dir = towards(l.x, l.y, me.x, me.y); if (l.dir === 1 || l.dir === 2) l.lookX = l.dir; l.act = now + 380; l.rest = 3200; }
   };
   const steer = (dt: number, now: number) => {
@@ -544,7 +555,7 @@ export function openTown(canvas: HTMLCanvasElement, art: Art, hooks: Hooks, visi
   const follow = (s: Someone, dt: number, now: number) => {
     if (s.t < 1) { s.t = Math.min(1, s.t + dt / s.pace); if (s.t === 1) rustle(s, now); else return; }
     const next = s.queue.shift();
-    if (next) step(s, next[0], next[1], s.queue.length > 3 ? 90 : s.queue.length > 1 ? 150 : 220, now);
+    if (next) step(s, next[0], next[1], [225, 180, 130][s.queue.length] ?? 90, now); // whoever is behind catches up
   };
   /** Computes live undamped aerial swirl/glide offset so Rayquaza's swirling coils & Wingull's glides never get damped flat! */
   /** Where a flyer drifts around its place. The full loops below are drawn at a fraction of their size, so they glide instead of whirling. */
@@ -1292,8 +1303,18 @@ export function openTown(canvas: HTMLCanvasElement, art: Art, hooks: Hooks, visi
   };
 
   let seenAt = 0; // when the last picture was drawn
+  let drawn = 0; const calm = matchMedia("(prefers-reduced-motion: reduce)").matches;
   let boxes: number[][] = []; // the speech drawn in this frame, so two people side by side stay readable
-  const words = (text: string, x: number, y: number, box: boolean) => {
+  /** How far a bubble has come out: its size and how solid it is. Null when there is nothing to show. */
+  const popping = (s: Someone, line: string, now: number) => {
+    if (line && (!s.puff || s.puff.gone || s.puff.text !== line)) s.puff = { text: line, at: now, gone: 0 };
+    if (!line && s.puff && !s.puff.gone) s.puff.gone = now;
+    if (s.puff?.gone && now - s.puff.gone >= POP_OUT) s.puff = undefined;
+    if (!s.puff) return null;
+    const out = s.puff.gone ? (now - s.puff.gone) / POP_OUT : 0, q = (now - s.puff.at) / POP_IN;
+    return calm ? { size: 1, solid: 1 } : { size: (0.4 + 0.6 * spring(q)) * (1 - 0.45 * out * out), solid: clamp(q * 2.4, 0, 1) * (1 - out * out) };
+  };
+  const words = (text: string, x: number, y: number, box: boolean, pop = { size: 1, solid: 1 }) => {
     const px = Math.max(1, Math.round(scale / 2)), dpr = canvas.width / Math.max(1, canvas.clientWidth), size = Math.round((box ? 13 : 11) * dpr);
     g.font = `${size}px ${hooks.look().font}`; g.textAlign = "center"; g.textBaseline = "middle";
     if (!box) { g.lineWidth = 3 * dpr; g.lineJoin = "round"; g.strokeStyle = "rgb(12 12 15 / .8)"; g.strokeText(text, x, y); g.fillStyle = "#f1f1f3"; g.fillText(text, x, y); return; }
@@ -1306,18 +1327,27 @@ export function openTown(canvas: HTMLCanvasElement, art: Art, hooks: Hooks, visi
     }
     lines.push(row); if (lines.length > 3) { lines.length = 3; lines[2] += "…"; }
     const lh = Math.round(size * 1.35), w = Math.ceil(Math.max(...lines.map((l) => g.measureText(l).width))) + 14 * dpr, h = lh * lines.length + 8 * dpr, l = Math.round(clamp(x - w / 2, 4 * px, canvas.width - w - 4 * px)), t = boxes.reduce((up, [bl, bt, bw, bh]) => (l < bl + bw + 3 * px && l + w + 3 * px > bl && up < bt + bh + 4 * px && up + h + 4 * px > bt ? bt - h - 5 * px : up), Math.round(y - h - 4 * px));
-    boxes.push([l, t, w, h]);
+    if (pop.solid > 0.5) boxes.push([l, t, w, h]);
     // corners in two steps and a stepped tail, like the bubbles in the chat
     const tip = Math.round(clamp(x, l + 6 * px, l + w - 6 * px)), step = (o: number) => { g.fillRect(l - o, t + 2 * px, w + 2 * o, h - 4 * px); g.fillRect(l + px - o, t + px, w - 2 * px + 2 * o, h - 2 * px); g.fillRect(l + 2 * px - o, t - o, w - 4 * px + 2 * o, h + 2 * o); g.fillRect(tip - 3 * px - o, t + h - px, 6 * px + 2 * o, px + o); g.fillRect(tip - 2 * px - o, t + h, 4 * px + 2 * o, px + o); g.fillRect(tip - px - o, t + h + px, 2 * px + 2 * o, px + o); };
+    // it grows out of the tip of its tail, and goes back into it
+    const foot = t + h + 2 * px; g.globalAlpha = pop.solid; g.setTransform(pop.size, 0, 0, pop.size, tip * (1 - pop.size), foot * (1 - pop.size));
     g.fillStyle = GREY[0]; step(px); g.fillStyle = "#f1f1f3"; step(0);
     g.fillStyle = GREY[0]; lines.forEach((s, i) => g.fillText(s, l + w / 2, t + 4 * dpr + lh * (i + 0.5)));
+    g.setTransform(1, 0, 0, 1, 0, 0); g.globalAlpha = 1;
   };
 
   const load: [string, number, number][] = [["carton0", 4, 8], ["carton1", 22, 6], ["tarp", 43, 3], ["carton2", 104, 7], ["carton1", 4, 25], ["carton2", 4, 42], ["carton0", 22, 48], ["carton1", 4, 59], ["carton0", 88, 76], ["carton2", 4, 76], ["carton1", 23, 77], ["carton2", 42, 80]];
+  const cab = { z: 0, x: 0, y: 0 }; let under = 0; // the truck's size and place on the picture
   const truck = (now: number) => {
-    const t = now - sceneAt, out = leaving ? now - leaving : 0, bump = !out && (Math.sin(now / 97) > 0.82 || Math.sin(now / 61) > 0.93) ? 1 : 0, z = Math.max(1, Math.min(Math.floor(canvas.width / 146), Math.floor((canvas.height * 0.6) / 118)));
-    const L = Math.round(canvas.width / z / 2) - 64, T = Math.max(8, Math.round((canvas.height * 0.56) / z / 2 - 56)), open = clamp((out - 250) / 700, 0, 1), room = [L - 5, T - 5 + bump, 138, 112] as const;
-    g.setTransform(1, 0, 0, 1, 0, 0); g.clearRect(0, 0, canvas.width, canvas.height); g.setTransform(z, 0, 0, z, 0, 0); g.translate(0, bump);
+    const t = now - sceneAt, out = leaving ? now - leaving : 0, bump = !out && (Math.sin(now / 97) > 0.82 || Math.sin(now / 61) > 0.93) ? 1 : 0, dt = Math.min(80, now - (drawn || now)); drawn = now;
+    // it sits in the middle of what the form leaves free, and glides there when the keyboard opens
+    const free = Math.max(canvas.height * 0.3, canvas.height - (under || canvas.clientHeight * 0.42) * sharp), big = Math.max(1, Math.min(Math.floor(canvas.width / 146), Math.floor((free * 0.88) / 118)));
+    const to = { z: big, x: Math.round(canvas.width / 2 - 64 * big), y: Math.round(Math.max(6 * big, free / 2 - 51 * big)) };
+    if (!cab.z || calm) Object.assign(cab, calm ? to : { z: big * 0.9, x: canvas.width / 2 - 57.6 * big, y: to.y + 9 * big });
+    const near = Math.abs(to.z - cab.z) < 0.004 && Math.abs(to.y - cab.y) < 0.5, k = near ? 1 : 1 - Math.exp(-dt / 120); cab.z += (to.z - cab.z) * k; cab.x += (to.x - cab.x) * k; cab.y += (to.y - cab.y) * k;
+    const z = cab.z, L = 0, T = 0, open = clamp((out - 250) / 700, 0, 1), room = [cab.x - 5 * z, cab.y + (bump - 5) * z, 138 * z, 112 * z] as const;
+    g.setTransform(1, 0, 0, 1, 0, 0); g.clearRect(0, 0, canvas.width, canvas.height); g.setTransform(z, 0, 0, z, cab.x, cab.y + bump * z);
     g.fillStyle = GREY[2]; g.fillRect(L - 5, T - 5, 138, 112); g.fillStyle = GREY[0]; g.fillRect(L - 4, T - 4, 136, 110); g.fillStyle = GREY[1]; g.fillRect(L - 3, T - 3, 134, 108);
     for (let x = 0; x < 128; x += 8) { g.fillStyle = GREY[2]; g.fillRect(L + x, T - 3, 2, 17); g.fillStyle = GREY[0]; g.fillRect(L + x + 7, T - 3, 1, 17); }
     g.fillStyle = GREY[0]; g.fillRect(L, T + 13, 128, 1);
@@ -1330,14 +1360,14 @@ export function openTown(canvas: HTMLCanvasElement, art: Art, hooks: Hooks, visi
       shadow(g, x + 8, y + 14, 13); person(g, art, me.face, out > 500 ? 2 : 0, go > 0 && go < 1 ? [0, 1, 2, 1][beat] : 1, x, y - Math.round(Math.sin(hello * Math.PI) * 5));
       if (out > 260 && out < 1000) g.drawImage(art.tiles, ...at.alert, x + 1, y - 20, 14, 13);
     }
-    dots(room[0] * z, room[1] * z, room[2] * z, room[3] * z);
+    dots(...room);
     g.setTransform(1, 0, 0, 1, 0, 0);
-    if (roomEdge?.width !== room[2] * z) roomEdge = melt(room[2] * z, room[3] * z, 26 * sharp, 16 * sharp);
-    cut(roomEdge, room[0] * z, room[1] * z);
-    if (me?.name && !out) words(me.name, (x + 8) * z, (y - 14) * z, false);
+    if (!roomEdge || (near && roomEdge.width !== 138 * big)) roomEdge = melt(138 * big, 112 * big, 26 * sharp, 16 * sharp);
+    g.globalCompositeOperation = "destination-out"; g.drawImage(roomEdge, ...room); g.globalCompositeOperation = "source-over";
+    if (me?.name && !out) words(me.name, cab.x + (x + 8) * z, cab.y + (y - 14) * z, false);
     const paper = hooks.look().bg;
-    if (t < 400) { g.globalAlpha = 1 - t / 400; g.fillStyle = paper; g.fillRect(0, 0, canvas.width, canvas.height); }
-    if (out > 1750) { g.globalAlpha = clamp((out - 1750) / 450, 0, 1); g.fillStyle = paper; g.fillRect(0, 0, canvas.width, canvas.height); }
+    if (t < 650) { g.globalAlpha = 1 - smooth(t / 650); g.fillStyle = paper; g.fillRect(0, 0, canvas.width, canvas.height); }
+    if (out > 1650) { g.globalAlpha = smooth((out - 1650) / 600); g.fillStyle = paper; g.fillRect(0, 0, canvas.width, canvas.height); }
     g.globalAlpha = 1;
     if (out > 2300) { scene = "town"; sceneAt = now; idleSince = now; if (me) { Object.assign(me, born("me", me.name, me.face, ARRIVE[0], ARRIVE[1]), { team: save.team }); arrive = 2; } hooks.scene?.("town"); }
   };
@@ -1416,7 +1446,7 @@ export function openTown(canvas: HTMLCanvasElement, art: Art, hooks: Hooks, visi
     }
     for (const p of worn.props) if (sees(p.x - p.w, p.y - p.h, p.w * 2, p.h + 4)) list.push({ y: p.y, draw: () => p.draw(g, now) });
     const everyone: Someone[] = [...locals.filter((l) => !l.inside || now - l.inside < DOORWAY), ...others.values(), ...(me ? [me] : [])];
-    for (const s of everyone) { const p = place(s); if (!sees(p.x - 60, p.y - 60, 136, 136)) continue; list.push({ y: p.y + 16 + (s === me ? 0.5 : 0), draw: () => { const l = s as Partial<Local>, seen = l.inside ? 1 - (now - l.inside) / DOORWAY : l.came ? clamp((now - l.came) / DOORWAY, 0, 1) : 1; stand(s, now, seen); } }); mates(s, now, list); }
+    for (const s of everyone) { const p = place(s); if (!sees(p.x - 60, p.y - 60, 136, 136)) continue; list.push({ y: p.y + 16 + (s === me ? 0.5 : 0), draw: () => { const l = s as Partial<Local>, seen = s.left ? clamp(1 - (now - s.left) / COME, 0, 1) : s.met ? clamp((now - s.met) / COME, 0, 1) : l.inside ? 1 - (now - l.inside) / DOORWAY : l.came ? clamp((now - l.came) / DOORWAY, 0, 1) : 1; stand(s, now, seen); } }); mates(s, now, list); }
     if (wild) { const w = wild; list.push({ y: w.y * TILE + 15.8, draw: () => found(w, now) }); }
     for (const l of farewell.now(now)) list.push({ y: l.y, draw: () => {
       const sz = overworldSize(monsters[l.monster].height), body = () => beast(g, art, l.monster, l.dir, l.frame, snap(l.x), snap(l.y - l.high), 1);
@@ -1452,8 +1482,8 @@ export function openTown(canvas: HTMLCanvasElement, art: Art, hooks: Hooks, visi
       const p = place(s), q = (now - s.act) / ACT, a = doing(s), shock = now - s.alert, x = Math.round(p.x + 1), y = Math.round(p.y - head(s) - 10);
       if (q >= 0 && q < 1 && a) flyBits(g, a.bit, a.path, q, p.x + 8, p.y, s.dir === 1 ? 1 : s.dir === 2 ? 2 : s.lookX, art);
       if (shock >= 0 && shock < 1250) {
-        const bounce = shock < 180 ? Math.round(Math.sin((shock / 180) * Math.PI) * 5) : 0;
-        g.drawImage(art.tiles, ...(s.cat === undefined ? at.alert : at.heart), x, y - bounce, 14, 13);
+        const bounce = shock < 180 ? Math.round(Math.sin((shock / 180) * Math.PI) * 5) : 0, k = shock < 140 ? spring(shock / 140) : shock > 1090 ? 1 - ((shock - 1090) / 160) ** 2 : 1;
+        g.drawImage(art.tiles, ...(s.cat === undefined ? at.alert : at.heart), x + 7 - 7 * k, y + 13 - 13 * k - bounce, 14 * k, 13 * k);
       }
     }
 
@@ -1469,11 +1499,14 @@ export function openTown(canvas: HTMLCanvasElement, art: Art, hooks: Hooks, visi
     if (me) for (const s of everyone) {
       const p = place(s), x = (p.x + 8 - camX) * scale, y = (p.y - head(s) - camY) * scale, q = now - s.act, a = doing(s), shock = now - s.alert < 1250;
       if (x < -80 || y < -40 || x > canvas.width + 80 || y > canvas.height + 80) continue;
-      const line = speaking.has(s) ? s.say!.text : q >= 0 && q < ACT + 500 && a ? a.say : "";
+      const line = speaking.has(s) ? s.say!.text : q >= 0 && q < ACT + 500 && a ? a.say : "", pop = popping(s, shock ? "" : line, now);
       const close = !s.passing || Math.abs(s.x - me.x) + Math.abs(s.y - me.y) < 4; // passers-by only show their name when you are near
-      if (line && !shock) words(line, x, y - 4 * dpr, true); else if (!shock && s !== me && !wild && close) { g.globalAlpha = kept(x, y); words(s.name, x, y - 7 * dpr, false); g.globalAlpha = 1; }
+      s.tag = clamp((s.tag ?? 0) + ((!pop && !shock && s !== me && !wild && close && !s.left ? 1 : -1) * Math.min(80, now - drawn)) / NAME_FADE, 0, 1);
+      if (s.tag) { g.globalAlpha = kept(x, y) * s.tag; words(s.name, x, y - 7 * dpr, false); g.globalAlpha = 1; }
+      if (pop) words(s.puff!.text, x, y - 4 * dpr, true, pop);
     }
-    const fade = 1 - (now - sceneAt) / 600; if (fade > 0 && visitor?.truck) { g.globalAlpha = fade; g.fillStyle = look.bg; g.fillRect(0, 0, canvas.width, canvas.height); g.globalAlpha = 1; }
+    drawn = now;
+    const fade = 1 - (now - sceneAt) / 900; if (fade > 0 && visitor) { g.globalAlpha = smooth(fade); g.fillStyle = look.bg; g.fillRect(0, 0, canvas.width, canvas.height); g.globalAlpha = 1; }
   };
 
   const tick = (now: number) => {
@@ -1488,7 +1521,7 @@ export function openTown(canvas: HTMLCanvasElement, art: Art, hooks: Hooks, visi
       if (Math.abs(room - dip) < 0.1) dip = room;
       for (const l of locals) wander(l, dt, now);
       if (now - relieved > 900 && !reading) { relieved = now; relieve(); }
-      for (const s of others.values()) { follow(s, dt, now); followMates(s, dt, now); }
+      for (const s of others.values()) { if (s.left && now - s.left > COME) { others.delete(s.id); continue; } follow(s, dt, now); followMates(s, dt, now); }
       if (me) followMates(me, dt, now);
     }
     draw_(now);
@@ -1497,7 +1530,9 @@ export function openTown(canvas: HTMLCanvasElement, art: Art, hooks: Hooks, visi
   resize(); frame = requestAnimationFrame(tick);
 
   return {
-    resize: (across?: number) => resize(across),
+    resize: (across?: number) => { resize(across); if (last && !stopped) draw_(performance.now()); }, // drawn at once, so there is never an empty frame
+    /** How many pixels at the foot of the picture the form in the truck covers. The truck stays in what is left. */
+    under: (px: number) => { under = px; },
     stop: () => { stopped = true; cancelAnimationFrame(frame); if (scene === "town" && !arrive) store(); },
     press: (dir: Dir | null) => { held = dir; if (dir !== null) startleSocial(performance.now()); },
     run: (on: boolean) => { run = on; },
@@ -1530,10 +1565,13 @@ export function openTown(canvas: HTMLCanvasElement, art: Art, hooks: Hooks, visi
       }
       startleSocial(now);
       const x = Math.floor(wx / TILE), y = Math.floor(wy / TILE);
-      const who = locals.find((l) => !l.inside && l.x === x && (l.y === y || l.y === y + 1));
-      if (who) who.rest = Math.max(who.rest, 6000); // they wait for you
-      const to: Spot = who ? [who.x, who.y] : [x, y];
-      if (to[0] === me.x && to[1] === me.y) { act(); return; }
+      // a fingertip is wider than a person or a sign, so whatever stands closest to it is meant
+      const aimed = locals.filter((l) => !l.inside).map((l) => { const p = place(l); return { l, d: Math.hypot(wx - p.x - 8, (wy - p.y - 4) * 0.8) }; }).filter((o) => o.d < 15).sort((a, b) => a.d - b.d)[0];
+      const who = locals.find((l) => !l.inside && l.x === x && (l.y === y || l.y === y + 1)) ?? aimed?.l;
+      const sign = who || readable.has(`${x},${y}`) ? undefined : [...readable.keys()].map((k) => k.split(",").map(Number) as Spot).map((s) => ({ s, d: Math.hypot(wx - s[0] * TILE - 8, wy - s[1] * TILE - 6) })).filter((o) => o.d < 15).sort((a, b) => a.d - b.d)[0]?.s;
+      if (who) who.rest = Math.max(who.rest, 9000); // they wait for you
+      const to: Spot = who ? [who.x, who.y] : sign ?? [x, y];
+      if (to[0] === me.x && (to[1] === me.y || (!who && !sign && to[1] === me.y - 1 && wy > me.y * TILE - 9))) { act(); return; }
       goal = to; me.queue = route([me.x, me.y], to, taken);
       if (!me.queue.length && Math.abs(to[0] - me.x) + Math.abs(to[1] - me.y) > 1) { // out of reach: go as near as possible
         const near: Spot[] = []; for (let j = -5; j <= 5; j++) for (let i = -5; i <= 5; i++) if (!taken(to[0] + i, to[1] + j)) near.push([to[0] + i, to[1] + j]);
@@ -1554,11 +1592,12 @@ export function openTown(canvas: HTMLCanvasElement, art: Art, hooks: Hooks, visi
     letGo(i: number) { if (!me || wild) return; if (me.mates[i]) sendOff(save.team[i], me.mates[i], me); save.team.splice(i, 1); me.mates.splice(i, 1); social = null; store(); },
     hear(players: Player[]) {
       const here = new Set(players.map((p) => p.id)), now = performance.now();
-      for (const id of others.keys()) if (!here.has(id)) others.delete(id);
+      for (const [id, s] of others) if (!here.has(id) && !s.left) { s.left = now; s.team.forEach((m, i) => { if (s.mates[i]) sendOff(m, s.mates[i], s); }); s.team = []; s.mates = []; }
       for (const p of players) {
         const path: Spot[] = []; for (let i = 0; i < p.p.length; i += 2) path.push([p.p[i], p.p[i + 1]]);
         const end = path[path.length - 1], s = others.get(p.id), fresh = s ? p.n - s.steps - s.queue.length : 0;
-        if (!s || fresh < 0 || fresh >= path.length) { const n = { ...born(p.id, p.name, p.face, end[0], end[1], p.d as Dir), far: true, steps: p.n, acts: p.a, trail: path.slice(0, -1).reverse() }; n.team = p.t; if (s) n.say = s.say; others.set(p.id, n); continue; }
+        if (!s || fresh < 0 || fresh >= path.length) { const n = { ...born(p.id, p.name, p.face, end[0], end[1], p.d as Dir), far: true, steps: p.n, acts: p.a, trail: path.slice(0, -1).reverse(), met: now }; n.team = p.t; if (s) Object.assign(n, { say: s.say, puff: s.puff, tag: s.tag }); others.set(p.id, n); continue; }
+        s.left = undefined;
         if (fresh > 0) s.queue.push(...path.slice(-fresh)); else if (!s.queue.length && s.t === 1) { s.dir = p.d as Dir; if (s.dir === 1 || s.dir === 2) s.lookX = s.dir; }
         if (p.a !== s.acts) { s.acts = p.a; s.act = now; }
         if (p.s && now - s.alert > 4000) s.alert = now;

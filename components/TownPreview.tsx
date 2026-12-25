@@ -9,11 +9,11 @@ import { townLook } from "./Town";
 /** The town as a quiet moving picture. It runs only while it is on screen, and leads to the real one. */
 export function TownPreview() {
   const { setChatOpen, chatOpen } = useCommunity();
-  const canvas = useRef<HTMLCanvasElement>(null);
+  const canvas = useRef<HTMLCanvasElement>(null), was = useRef(false);
   // painting the map takes a while, so it starts in quiet moments, long before anyone scrolls here
   useEffect(() => { const t = setTimeout(() => void loadTown().catch(() => {}), 1200); return () => clearTimeout(t); }, []);
   useEffect(() => {
-    if (chatOpen) return;
+    if (chatOpen) { was.current = true; return; }
     const el = canvas.current!, still = matchMedia("(prefers-reduced-motion: reduce)").matches; let town: Town | null = null, wanted = false;
     const open = () => loadTown().then((art) => { if (!wanted || town) return; const t = (town = openTown(el, art, { look: townLook })); if (still) setTimeout(t.stop, 300); }, () => {});
     const close = () => { town?.stop(); town = null; };
@@ -21,8 +21,10 @@ export function TownPreview() {
       wanted = e.isIntersecting;
       if (wanted) open(); else close();
     });
-    const size = new ResizeObserver(() => { if (still) { close(); open(); } else town?.resize(); }); seen.observe(el); size.observe(el);
-    return () => { wanted = false; seen.disconnect(); size.disconnect(); close(); };
+    const size = new ResizeObserver(() => { if (still) { close(); open(); } else town?.resize(); });
+    // after a visit to the real town it waits until that window has gone, so the two never run at once
+    const wait = setTimeout(() => { seen.observe(el); size.observe(el); }, was.current ? 420 : 0);
+    return () => { clearTimeout(wait); wanted = false; seen.disconnect(); size.disconnect(); close(); };
   }, [chatOpen]);
   return (
     <button type="button" data-tour="town" onClick={() => setChatOpen("play")} className="group block w-full text-left">

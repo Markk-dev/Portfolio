@@ -36,7 +36,8 @@ export const metadata: Metadata = {
   twitter: { card: "summary_large_image", creator: "@mark_devv", title, description: site.description, images: ["/og.png"] },
 };
 
-export const viewport: Viewport = { themeColor: "#0c0c0f" };
+// when a phone's keyboard opens, the page gets shorter instead of being pushed up out of sight
+export const viewport: Viewport = { themeColor: "#0c0c0f", interactiveWidget: "resizes-content" };
 
 const person = {
   "@context": "https://schema.org",
