@@ -1,0 +1,125 @@
+@import "tailwindcss";
+
+@theme {
+  --breakpoint-lg: 58rem;
+  --color-*: initial;
+  --color-bg: #0c0c0f;
+  --color-raise: #18181b;
+  --color-lift: #26262b;
+  --color-line: #2a2a30;
+  --color-edge: #3a3a42;
+  --color-ink: #f4f4f5;
+  --color-soft: #b8b8c0;
+  --color-mute: #a0a0a8;
+  --color-dim: #8a8a92;
+  /* headings. For the plainer look, change --pixel to --geist-mono */
+  --font-display: var(--pixel), ui-monospace, monospace;
+  --font-mono: var(--geist-mono), ui-monospace, monospace;
+  --font-sans: var(--roobert), system-ui, sans-serif;
+}
+
+:root { color-scheme: dark; --gh-0: #17171b; --gh-1: #0e4429; --gh-2: #006d32; --gh-3: #26a641; --gh-4: #39d353; }
+:root[data-theme="light"] {
+  color-scheme: light;
+  --color-bg: #fafafa;
+  --color-raise: #f1f1f3;
+  --color-lift: #e8e8eb;
+  --color-line: #e2e2e6;
+  --color-edge: #cfcfd6;
+  --color-ink: #18181b;
+  --color-soft: #4a4a52;
+  --color-mute: #5d5d66;
+  --color-dim: #6c6c75;
+  --gh-0: #ebebee; --gh-1: #9be9a8; --gh-2: #40c463; --gh-3: #30a14e; --gh-4: #216e39;
+}
+
+@layer base {
+  html { background: var(--color-bg); scroll-padding-top: 5rem; }
+  /* no scrollbars anywhere, so nothing shifts when a menu or a window covers the page. Everything still scrolls */
+  * { scrollbar-width: none; }
+  *::-webkit-scrollbar { display: none; }
+  body { color: var(--color-soft); font-family: var(--font-sans); font-size: 14px; line-height: 1.65; -webkit-font-smoothing: antialiased; }
+  h1, h2, h3 { color: var(--color-ink); text-wrap: balance; }
+  p { text-wrap: pretty; }
+  ::selection { background: var(--color-ink); color: var(--color-bg); }
+  :focus-visible { outline: 1.5px solid var(--color-ink); outline-offset: 3px; border-radius: 3px; }
+  button { cursor: inherit; }
+  @media (hover: hover) and (pointer: fine) {
+    html { cursor: image-set(url("/cursor/arrow.png") 1x, url("/cursor/arrow@2x.png") 2x, url("/cursor/arrow@3x.png") 3x) 0 0, auto; }
+    a, button:not(:disabled), label { cursor: image-set(url("/cursor/hand.png") 1x, url("/cursor/hand@2x.png") 2x, url("/cursor/hand@3x.png") 3x) 4 0, pointer; }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    *, ::before, ::after { animation-duration: 0.01ms !important; animation-iteration-count: 1 !important; transition-duration: 0.01ms !important; }
+  }
+}
+
+@layer components {
+  .pixel { font-family: var(--font-display); font-weight: 400; }
+  .mono { font-family: var(--font-mono); font-size: 13px; line-height: 19.5px; }
+  .caps { font-family: var(--font-mono); font-size: 10px; line-height: 15px; letter-spacing: 0.05em; text-transform: uppercase; }
+  .link { color: var(--color-mute); transition: color 150ms; }
+  .link:hover { color: var(--color-ink); }
+  .link > i { font-style: normal; display: inline-block; transition: translate 200ms; }
+  .link:hover > i { translate: 2px 0; }
+  .pill { font-family: var(--font-mono); font-size: 9px; line-height: 13px; letter-spacing: 0.06em; text-transform: uppercase; padding: 3px 8px; border: 1px solid var(--color-edge); border-radius: 99px; color: var(--color-mute); white-space: nowrap; }
+  .pill-solid { background: var(--color-ink); border-color: var(--color-ink); color: var(--color-bg); }
+  .chip { font-family: var(--font-mono); font-size: 12px; line-height: 18px; padding: 4px 9px; border: 1px solid var(--color-line); border-radius: 6px; color: var(--color-soft); white-space: nowrap; }
+  .kbd { font-family: var(--font-mono); font-size: 10px; line-height: 14px; padding: 0 5px; border: 1px solid var(--color-edge); border-radius: 4px; background: var(--color-raise); color: var(--color-mute); }
+  .rule { height: 1px; background: linear-gradient(90deg, transparent, var(--color-line) 28% 72%, transparent); }
+  .dots { background: radial-gradient(circle, var(--color-edge) 1px, transparent 1.3px) 0 0 / 13px 13px; }
+  .photo { filter: grayscale(1); transition: filter 500ms; }
+  :is(a, button):is(:hover, :focus-visible) .photo { filter: none; }
+  @media (hover: none) { .photo { filter: none; } }
+  /* the portrait's fine dots, laid over a picture. Strongest in the mid tones, gone on hover */
+  .dither { position: relative; display: block; }
+  .dither::after { content: ""; position: absolute; inset: 0; border-radius: inherit; background: url("/dither.png") 0 0 / 4px 4px; mix-blend-mode: overlay; opacity: .42; pointer-events: none; transition: opacity 500ms; }
+  :is(a, button):is(:hover, :focus-visible) .dither::after { opacity: 0; }
+  /* a box with stepped corners, like an old handheld's text box. --step is the size of one pixel */
+  .pixel-box { --step: 2px; --faint: color-mix(in srgb, var(--color-ink) 26%, transparent); background: var(--color-bg); margin: var(--step); box-shadow: 0 calc(var(--step) * -1) var(--color-ink), 0 var(--step) var(--color-ink), calc(var(--step) * -1) 0 var(--color-ink), var(--step) 0 var(--color-ink), 0 calc(var(--step) * -4) 0 calc(var(--step) * -2) var(--faint), 0 calc(var(--step) * 4) 0 calc(var(--step) * -2) var(--faint), calc(var(--step) * -4) 0 0 calc(var(--step) * -2) var(--faint), calc(var(--step) * 4) 0 0 calc(var(--step) * -2) var(--faint); }
+  /* a chat message: stepped corners, a stepped tail towards whoever is speaking, and a band of shade at the foot. --p is one pixel */
+  .bubble { --p: 2px; position: relative; isolation: isolate; width: fit-content; min-width: 76px; max-width: 100%; padding: 6px 22px 10px 25px; font-size: 13px; line-height: 18px; color: var(--color-ink); overflow-wrap: anywhere; }
+  .bubble::before, .bubble::after { content: ""; position: absolute; z-index: -1; inset: 0; background: var(--color-edge); clip-path: polygon(calc(var(--p) * 6) 0, calc(100% - var(--p) * 3) 0, calc(100% - var(--p) * 3) var(--p), calc(100% - var(--p)) var(--p), calc(100% - var(--p)) calc(var(--p) * 3), 100% calc(var(--p) * 3), 100% calc(100% - var(--p) * 3), calc(100% - var(--p)) calc(100% - var(--p) * 3), calc(100% - var(--p)) calc(100% - var(--p)), calc(100% - var(--p) * 3) calc(100% - var(--p)), calc(100% - var(--p) * 3) 100%, 0 100%, 0 calc(100% - var(--p)), var(--p) calc(100% - var(--p)), var(--p) calc(100% - var(--p) * 2), calc(var(--p) * 2) calc(100% - var(--p) * 2), calc(var(--p) * 2) calc(100% - var(--p) * 4), calc(var(--p) * 3) calc(100% - var(--p) * 4), calc(var(--p) * 3) calc(var(--p) * 3), calc(var(--p) * 4) calc(var(--p) * 3), calc(var(--p) * 4) var(--p), calc(var(--p) * 6) var(--p)); }
+  .bubble::after { inset: var(--p); background: linear-gradient(to top, color-mix(in srgb, var(--color-edge) 55%, var(--color-lift)) calc(var(--p) * 2), var(--color-lift) 0); }
+  /* a ticket: two notches where it tears, and a dotted line between them */
+  .ticket { --rim: #33333b; --face: linear-gradient(165deg, #1b1b1f, #101013 72%); position: absolute; inset: 0; padding: 20px 20px 18px; border-radius: 16px; background: var(--rim); color: #f4f4f5; mask: radial-gradient(circle 8px at 0 calc(100% - 102px), #0000 96%, #000) 0 0 / 51% 100% no-repeat, radial-gradient(circle 8px at 100% calc(100% - 102px), #0000 96%, #000) 100% 0 / 51% 100% no-repeat; }
+  /* the face sits one pixel inside, so a thin line runs all the way around, notches included */
+  .ticket::before { content: ""; position: absolute; z-index: -1; inset: 1px; border-radius: 15px; background: var(--face); mask: radial-gradient(circle 9px at -1px calc(100% - 101px), #0000 96%, #000) 0 0 / 51% 100% no-repeat, radial-gradient(circle 9px at calc(100% + 1px) calc(100% - 101px), #0000 96%, #000) 100% 0 / 51% 100% no-repeat; }
+  .ticket-side { --rim: #2e2e35; --face: #0f0f12; color: #8d8d96; }
+  .ticket-tear { position: absolute; left: 20px; right: 20px; bottom: 100px; height: 4px; background: radial-gradient(circle, #4b4b55 1.1px, #0000 1.5px) 0 0 / 8px 4px round; }
+  .card { background: linear-gradient(160deg, var(--color-raise), var(--color-bg) 78%); border: 1px solid var(--color-line); }
+}
+
+/* the phone menu covers the screen. It opens and closes as a wave of dots: a mask that is full above, empty below, and moves down in whole blocks of 8 dots, so that the dots stay where they are */
+@property --wave { syntax: "<length>"; inherits: false; initial-value: 0px; }
+.menu { --soft: 336px; --at: round(down, var(--wave), 24px); visibility: hidden; transition: --wave 520ms cubic-bezier(.45,.05,.35,1), visibility 0s 520ms; mask: linear-gradient(#000 0 0) 0 0 / 100% max(0px, var(--at) - var(--soft)) no-repeat, url("/menu-dither.png") 0 calc(var(--at) - var(--soft)) / 24px var(--soft) repeat-x; }
+.menu.is-open { --wave: calc(100lvh + var(--soft) + 24px); visibility: visible; transition-delay: 0s; }
+@media (prefers-reduced-motion: reduce) { .menu { transition: none; } }
+@media (width < 58rem) { html:has(.menu.is-open) { overflow: hidden; } }
+
+@keyframes rise { from { opacity: 0; translate: 0 8px; } }
+@keyframes stroll {
+  0%, 100% { background-position-x: var(--f1); }
+  25% { background-position-x: var(--f0); }
+  50% { background-position-x: var(--f1); }
+  75% { background-position-x: var(--f2); }
+}
+@keyframes hop {
+  0%, 100% { background-position-x: var(--h0); }
+  50% { background-position-x: var(--h1); }
+}
+@keyframes ballspin {
+  0%, 100% { background-position-x: var(--b0); }
+  25% { background-position-x: var(--b1); }
+  50% { background-position-x: var(--b2); }
+  75% { background-position-x: var(--b3); }
+}
+
+/* the theme change: the new theme opens from the button as one soft circle */
+@property --reveal-r { syntax: "<length>"; inherits: true; initial-value: 0px; }
+.revealing::view-transition-old(root), .revealing::view-transition-new(root) { animation: none; mix-blend-mode: normal; }
+.revealing::view-transition-new(root) { z-index: 1; mask-image: radial-gradient(circle at var(--reveal-x) var(--reveal-y), #000 calc(var(--reveal-r) - 140px), transparent var(--reveal-r)); }
+
+dialog.sheet { max-width: none; max-height: none; width: 100vw; height: 100dvh; background: transparent; color: inherit; border: 0; padding: 0; overflow: hidden; }
+dialog.sheet::backdrop { background: color-mix(in srgb, var(--color-bg) 88%, transparent); backdrop-filter: blur(14px); }
+dialog.sheet[open] { animation: rise 220ms ease-out; }
+html:has(dialog.sheet[open]) { overflow: hidden; }

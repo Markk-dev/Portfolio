@@ -1,0 +1,14 @@
+MY TOWN: ART CREDITS
+
+Townsfolk, visitors and cats
+  Sprite sheets supplied by Mark Vincent Madrid (public/NPC).
+  Several of them show characters from the Pokémon games: © Nintendo / Game Freak / Creatures Inc.
+  Changes made: background removed, brought to one size, converted to the town's five greys and packed via scripts/walkers.mjs.
+
+Pokémon & Emerald animations
+  PKMN.NET Sprite Resource v4.0.0 (Pokémon Emerald: Animations, Icons & Mystery Dungeon 2 Portraits)
+  Original sprites © Nintendo / Game Freak / Creatures Inc.
+  Changes made: curated Hoenn/Emerald roster of 40 Pokémon, converted to the town's five-grey monochrome palette and packed into sprite sheets via scripts/town-sprites.mjs.
+
+Pokéball animation sprites & town tiles
+  The 10-frame Pokéball animation sheet (pokeball.png) and the ground, houses, trees, fountain, truck and small objects (tiles.png) were drawn for this site in the same five-grey palette.
