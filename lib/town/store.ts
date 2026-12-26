@@ -7,7 +7,16 @@ const GONE = 6_000; // someone who has not been heard from for this long has lef
 export const SEATS = 24;
 
 type Row = Omit<Player, "age"> & { since: number; at: number };
-const local = new Map<string, string>();
+const runtime = globalThis as typeof globalThis & { townPlayers?: Map<string, string> };
+const local = runtime.townPlayers ??= new Map<string, string>();
+
+/** Use the team reported by the other player, including changes since the last poll. */
+export async function townPlayer(id: string) {
+  const raw = hasRedis() ? await withRedis(r => r.hGet(TOWN, id)) : local.get(id);
+  if (!raw) return null;
+  const row = JSON.parse(raw) as Row;
+  return Date.now() - row.at <= GONE ? row : null;
+}
 
 /** Saves where one visitor is and returns everyone, with the number of chat messages today, in a single trip to Redis. */
 export async function stand(me: Omit<Player, "age">, since: number): Promise<{ players: Player[]; full: boolean; said: number }> {

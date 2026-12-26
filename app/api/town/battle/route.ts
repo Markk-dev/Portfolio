@@ -1,6 +1,8 @@
 import { checkName } from "@/lib/chat/moderation";
 import { publicId } from "@/lib/chat/store";
 import { readBattle, writeBattle } from "@/lib/town/battle-store";
+import { faceFrom, readBody } from "@/lib/chat/request";
+import { townPlayer } from "@/lib/town/store";
 import { type BattleChoice } from "@/lib/town/battle";
 
 const headers = { "Cache-Control": "no-store" };
@@ -12,10 +14,29 @@ export async function GET(request: Request) {
   catch { return Response.json({ error: "Battle room unavailable." }, { status: 503, headers }); }
 }
 export async function POST(request: Request) {
+  const body = await readBody(request);
+  if (body instanceof Response) return body;
+  const id = idOf(body.visitor), checked = checkName(body.name);
+  const invalid = () => Response.json({ error: "Invalid challenge." }, { status: 400, headers });
+  if (!id || !checked.ok) return invalid();
+  const me = { id, name: checked.value, face: faceFrom(body.face), team: body.team as number[], levels: body.levels as number[] };
+  const { action } = body;
   try {
-    const body = await request.json(), id = idOf(body.visitor), checked = checkName(body.name);
-    if (!id || !checked.ok || !["invite", "accept", "decline", "choose", "leave"].includes(body.action)) return Response.json({ error: "Invalid request." }, { status: 400, headers });
-    const me = { id, name: checked.value, team: body.team, levels: body.levels };
-    return Response.json(await writeBattle(me, body.action, body.target, body.choice as BattleChoice), { headers });
-  } catch (error) { return Response.json({ error: error instanceof Error ? error.message : "Battle unavailable." }, { status: 400, headers }); }
+    if (action === "invite") {
+      if (typeof body.target !== "string" || !/^[a-f0-9]{10}$/.test(body.target)) return invalid();
+      const target = await townPlayer(body.target);
+      if (!target) throw new Error("That trainer has left town.");
+      return Response.json(await writeBattle(me, { action, target }), { headers });
+    }
+    if (typeof body.id !== "string") return invalid();
+    if (action === "choose") {
+      return Response.json(await writeBattle(me, { action, id: body.id, revision: Number(body.revision), choice: body.choice as BattleChoice }), { headers });
+    }
+    if (action === "accept" || action === "cancel" || action === "decline" || action === "leave") {
+      return Response.json(await writeBattle(me, { action, id: body.id }), { headers });
+    }
+    return invalid();
+  } catch (error) {
+    return Response.json({ error: error instanceof Error ? error.message : "Battle unavailable." }, { status: 400, headers });
+  }
 }

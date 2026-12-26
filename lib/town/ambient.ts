@@ -4,7 +4,7 @@ import { PATCHES, TILE, inTall } from "./map";
 
 type Visitor = { x: number; y: number };
 type Creature = { species: number; sprite: string; x: number; y: number; fx: number; fy: number; at: number; next: number; gone: number; reacted: boolean; friendly: boolean };
-const residents = [[25, "pikachu"], [252, "treecko"], [255, "torchic"], [258, "mudkip"]] as const;
+const residents = [[25, "pikachu"], [252, "treecko"], [255, "torchic"], [258, "mudkip"], [133, "eevee"]] as const;
 
 /** Little visitors in the grass. Most flee, some chirp, and a few ask to join. */
 export function openAmbient(art: Art) {

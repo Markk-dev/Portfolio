@@ -45,3 +45,10 @@ test("ordinary encounters never yield a legendary", () => {
   const random = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
   for (let i = 0; i < 10000; i++) assert.notEqual(monsters[encounter([], LUCKY - 1, 20, 25, "land", random)].rarity, 3);
 });
+
+test("luck increases ordinary catch rates independently of legendary sightings", () => {
+  for (const [dex, base] of [[252, 35], [133, 42], [254, 50]]) {
+    assert.deepEqual([0, LUCKY / 2, LUCKY, 5000].map(steps => captureOdds(mon(dex), {}, steps)), [base, base + 10, base + 20, base + 20].map(n => n / 100));
+  }
+  assert.equal(captureOdds(mon(382), { 382: 2 }, LUCKY), 0.2);
+});

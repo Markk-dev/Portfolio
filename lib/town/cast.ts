@@ -91,7 +91,7 @@ const M = (rarity: Rarity, entries: [number, string, string, number, number, Gai
     about,
   }));
 
-/** The forty Pokémon Emerald creatures with authentic Pokédex heights (m) and species gaits. ^ flies beside you. */
+/** Append new species at the end. Existing saves and town packets use these indices. */
 export const monsters: Monster[] = [
   ...M(0, [
     [252, "Treecko", "GRASS", 5, 0.5, "bounce_hop", "Climbs sheer walls with tiny hooks on its feet."],
@@ -141,6 +141,9 @@ export const monsters: Monster[] = [
     [380, "Latias^", "DRAGON", 65, 1.4, "soar_glide", "Refracts light in its feathers to vanish from sight."],
     [385, "Jirachi^", "STEEL", 60, 0.3, "levitate", "Wakes once every thousand years to grant a wish."],
     [494, "Victini", "FIRE", 60, 0.4, "bounce_hop", "Shares its boundless energy with brave friends."],
+  ]),
+  ...M(1, [
+    [133, "Eevee", "NORMAL", 12, 0.3, "gallop", "Its ears twitch at every rustle in the tall grass."],
   ]),
 ];
 

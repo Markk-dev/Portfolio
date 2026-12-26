@@ -25,16 +25,16 @@ test("a visitor can be any of the people from public/NPC, each with an action of
   for (const f of folk) { assert.equal(drawn[f.face], LOCALS[f.id], f.id); assert.equal(actFor(f.face)?.name, f.name); }
 });
 
-test("forty-one Pokémon include Victini's supplied sprite alongside the Emerald animations", () => {
-  assert.deepEqual(RARITY.map((_, r) => monsters.filter((m) => m.rarity === r).length), [20, 10, 5, 6]);
-  assert.equal(new Set(monsters.map((m) => m.name)).size, 41);
-  assert.equal(new Set(monsters.map((m) => m.dex)).size, 41);
+test("forty-two Pokémon include the supplied sprites alongside the Emerald animations", () => {
+  assert.deepEqual(RARITY.map((_, r) => monsters.filter((m) => m.rarity === r).length), [20, 11, 5, 6]);
+  assert.equal(new Set(monsters.map((m) => m.name)).size, 42);
+  assert.equal(new Set(monsters.map((m) => m.dex)).size, 42);
   assert.ok(monsters.filter((m) => m.flies).length >= 8);
   assert.ok(monsters.every((m) => /^[A-Z][a-z]+$/.test(m.name)));
-  assert.equal(new Set(monsters.map((m) => m.about)).size, 41);
+  assert.equal(new Set(monsters.map((m) => m.about)).size, 42);
   assert.ok(monsters.every((m) => m.about.length > 8 && m.about.length < 64));
   for (const m of monsters) {
-    if (m.dex === 494) { assert.ok(fs.existsSync(path.join(process.cwd(), "public", "town", "wild", "victini.png"))); continue; }
+    if (m.dex === 494 || m.dex === 133) { assert.ok(fs.existsSync(path.join(process.cwd(), "public", "town", "wild", m.name.toLowerCase() + ".png"))); continue; }
     const anim = EMERALD_ANIMS[m.dex];
     assert.ok(anim && anim.n >= 2 && anim.d.length === anim.n, `Emerald animation manifest for ${m.name} (#${m.dex})`);
     assert.ok(fs.existsSync(path.join(process.cwd(), "public", "town", "anim", `${m.dex}.png`)), `anim/${m.dex}.png exists`);

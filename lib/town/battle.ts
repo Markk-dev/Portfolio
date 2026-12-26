@@ -1,91 +1,187 @@
+import { Battle as Simulator, Dex, extractChannelMessages, toID, type Side } from "@pkmn/sim";
 import { monsters } from "./cast.ts";
+import { abilityFor, movesets } from "./moves.ts";
 
-export type Move = { kind: "move"; slot: 0 | 1 };
-export type Switch = { kind: "switch"; slot: number };
-export type BattleChoice = Move | Switch;
-export type BattleMember = { species: number; level: number; hp: number; maxHp: number };
-export type BattleSide = { id: string; name: string; team: BattleMember[]; active: number; choice: BattleChoice | null };
-export type Battle = { id: string; a: BattleSide; b: BattleSide; turn: number; log: string[]; winner: string | null; at: number };
-
-type Type = "NORMAL" | "FIRE" | "WATER" | "ELECTRIC" | "GRASS" | "ICE" | "FIGHTING" | "POISON" | "GROUND" | "FLYING" | "PSYCHIC" | "BUG" | "ROCK" | "GHOST" | "DRAGON" | "DARK" | "STEEL" | "FAIRY";
-type Matchup = { strong?: Type[]; weak?: Type[]; immune?: Type[] };
-const chart: Record<Type, Matchup> = {
-  NORMAL: { weak: ["ROCK", "STEEL"], immune: ["GHOST"] },
-  FIRE: { strong: ["GRASS", "ICE", "BUG", "STEEL"], weak: ["FIRE", "WATER", "ROCK", "DRAGON"] },
-  WATER: { strong: ["FIRE", "GROUND", "ROCK"], weak: ["WATER", "GRASS", "DRAGON"] },
-  ELECTRIC: { strong: ["WATER", "FLYING"], weak: ["ELECTRIC", "GRASS", "DRAGON"], immune: ["GROUND"] },
-  GRASS: { strong: ["WATER", "GROUND", "ROCK"], weak: ["FIRE", "GRASS", "POISON", "FLYING", "BUG", "DRAGON", "STEEL"] },
-  ICE: { strong: ["GRASS", "GROUND", "FLYING", "DRAGON"], weak: ["FIRE", "WATER", "ICE", "STEEL"] },
-  FIGHTING: { strong: ["NORMAL", "ICE", "ROCK", "DARK", "STEEL"], weak: ["POISON", "FLYING", "PSYCHIC", "BUG", "FAIRY"], immune: ["GHOST"] },
-  POISON: { strong: ["GRASS", "FAIRY"], weak: ["POISON", "GROUND", "ROCK", "GHOST"], immune: ["STEEL"] },
-  GROUND: { strong: ["FIRE", "ELECTRIC", "POISON", "ROCK", "STEEL"], weak: ["GRASS", "BUG"], immune: ["FLYING"] },
-  FLYING: { strong: ["GRASS", "FIGHTING", "BUG"], weak: ["ELECTRIC", "ROCK", "STEEL"] },
-  PSYCHIC: { strong: ["FIGHTING", "POISON"], weak: ["PSYCHIC", "STEEL"], immune: ["DARK"] },
-  BUG: { strong: ["GRASS", "PSYCHIC", "DARK"], weak: ["FIRE", "FIGHTING", "POISON", "FLYING", "GHOST", "STEEL", "FAIRY"] },
-  ROCK: { strong: ["FIRE", "ICE", "FLYING", "BUG"], weak: ["FIGHTING", "GROUND", "STEEL"] },
-  GHOST: { strong: ["PSYCHIC", "GHOST"], weak: ["DARK"], immune: ["NORMAL"] },
-  DRAGON: { strong: ["DRAGON"], weak: ["STEEL"], immune: ["FAIRY"] },
-  DARK: { strong: ["PSYCHIC", "GHOST"], weak: ["FIGHTING", "DARK", "FAIRY"] },
-  STEEL: { strong: ["ICE", "ROCK", "FAIRY"], weak: ["FIRE", "WATER", "ELECTRIC", "STEEL"] },
-  FAIRY: { strong: ["FIGHTING", "DRAGON", "DARK"], weak: ["FIRE", "POISON", "STEEL"] },
+export type BattleChoice = { kind: "move" | "switch"; slot: number };
+export type Trainer = { id: string; name: string; face?: number; team: number[]; levels: number[] };
+export type BattleMember = { species: number; level: number; hp: number; maxHp: number; status: string; ability: string };
+export type Technique = { name: string; type: string; category: string; pp: number; maxpp: number; disabled: boolean; power: number };
+export type BattleSide = {
+  id: string; name: string; face: number; team: BattleMember[]; active: number; moves: Technique[];
+  need: "move" | "switch" | "wait"; trapped: boolean; choice: BattleChoice | null;
 };
-const secondary: Record<number, Type> = { 260: "GROUND", 276: "NORMAL", 278: "WATER", 282: "FAIRY", 292: "BUG", 306: "ROCK", 319: "DARK", 330: "GROUND", 334: "FLYING", 373: "FLYING", 376: "PSYCHIC", 380: "PSYCHIC", 384: "FLYING", 385: "PSYCHIC", 494: "PSYCHIC" };
-export const typesOf = (species: number): Type[] => { const m = monsters[species]; return m ? [m.type as Type, ...(secondary[m.dex] && secondary[m.dex] !== m.type ? [secondary[m.dex]] : [])] : []; };
-export const effectiveness = (attack: Type, defend: Type[]) => defend.reduce((n, type) => n * (chart[attack].immune?.includes(type) ? 0 : chart[attack].strong?.includes(type) ? 2 : chart[attack].weak?.includes(type) ? 0.5 : 1), 1);
-export const maxHp = (species: number, level: number) => Math.round(36 + level * 1.65 + monsters[species].rarity * 8);
-const member = (species: number, level: number): BattleMember => ({ species, level, hp: maxHp(species, level), maxHp: maxHp(species, level) });
-export const validTeam = (team: number[], levels: number[]) => Array.isArray(team) && Array.isArray(levels) && team.length >= 3 && team.length <= 6 && team.every((n, i) => Number.isInteger(n) && monsters[n] && Number.isInteger(levels[i]) && levels[i] >= 1 && levels[i] <= 100);
-export const makeBattle = (id: string, a: { id: string; name: string; team: number[]; levels: number[] }, b: { id: string; name: string; team: number[]; levels: number[] }, now = Date.now()): Battle => {
+export type Seat = "a" | "b";
+export type BattleEvent = {
+  kind: "move" | "switch" | "damage" | "heal" | "faint" | "message";
+  actor: Seat; slot: number; text: string; hp?: number; move?: string; type?: string; category?: string;
+  miss?: boolean; immune?: boolean; critical?: boolean; effectiveness?: number;
+  power?: number; loss?: number; knockout?: boolean; failed?: boolean;
+};
+export type Battle = {
+  id: string; a: BattleSide; b: BattleSide; turn: number; revision: number;
+  events: BattleEvent[]; preceding?: BattleEvent[]; winner: string | null; at: number; terrain: "grass" | "water" | "rock";
+};
+export type Match = Battle & { simulation: string };
+
+export const validTeam = (team: number[], levels: number[]) =>
+  Array.isArray(team) && Array.isArray(levels) && levels.length === team.length &&
+  team.length >= 3 && team.length <= 6 && team.every((n, i) => Number.isInteger(n) &&
+    monsters[n] && Number.isInteger(levels[i]) && levels[i] >= 1 && levels[i] <= 100);
+
+export function typesOf(species: number) {
+  const m = monsters[species];
+  return [...new Set([m.type, ...Dex.species.get(m.name).types.map(type => type.toUpperCase())])];
+}
+export function effectiveness(attack: string, defend: string[]) {
+  const type = Dex.types.get(attack).name;
+  return defend.reduce((n, t) => {
+    const target = Dex.types.get(t).name;
+    return Dex.getImmunity(type, target) ? n * 2 ** Dex.getEffectiveness(type, target) : 0;
+  }, 1);
+}
+
+// Simulator positions change on switching. Nicknames keep duplicate species tied to their original slots.
+const slotOf = (name: string) => Number(name.at(-1));
+function teamFor(trainer: Trainer) {
+  return trainer.team.map((species, slot) => {
+    const { name, dex } = monsters[species];
+    return { name: "m" + slot, species: name, level: trainer.levels[slot], moves: movesets[dex],
+      item: "", nature: "Hardy", gender: "",
+      evs: { hp: 0, atk: 0, def: 0, spa: 0, spd: 0, spe: 0 },
+      ivs: { hp: 31, atk: 31, def: 31, spa: 31, spd: 31, spe: 31 },
+      ability: abilityFor(dex, Dex.species.get(name).abilities[0]) };
+  });
+}
+function snapshot(side: Side, trainer: Pick<Trainer, "id" | "name" | "face">): BattleSide {
+  const team: BattleMember[] = [];
+  for (const mon of side.pokemon) {
+    team[slotOf(mon.name)] = {
+      species: monsters.findIndex(m => m.dex === mon.baseSpecies.num), level: mon.level,
+      hp: mon.hp, maxHp: mon.maxhp, ability: Dex.abilities.get(mon.ability).name, status: mon.status,
+    };
+  }
+  const req = side.activeRequest;
+  const active = req && "active" in req ? req.active[0] : null;
+  const moves = (active?.moves ?? []).map(m => {
+    const move = Dex.moves.get(m.id);
+    return { name: move.name, type: move.type, category: move.category, power: move.basePower,
+      pp: m.pp ?? 1, maxpp: m.maxpp ?? 1, disabled: Boolean(m.disabled) || m.pp === 0 };
+  });
+  return { id: trainer.id, name: trainer.name, face: trainer.face ?? 0, team, active: slotOf(side.active[0].name),
+    need: !req || req.wait ? "wait" : req.forceSwitch ? "switch" : "move", moves, trapped: Boolean(active?.trapped), choice: null };
+}
+
+export function makeBattle(id: string, a: Trainer, b: Trainer, now = Date.now(), terrain: Battle["terrain"] = "grass"): Match {
   if (a.id === b.id || !validTeam(a.team, a.levels) || !validTeam(b.team, b.levels)) throw new Error("Each trainer needs at least three Pokémon.");
-  const side = (p: typeof a): BattleSide => ({ id: p.id, name: p.name, team: p.team.map((n, i) => member(n, p.levels[i])), active: 0, choice: null });
-  return { id, a: side(a), b: side(b), turn: 1, log: [`${a.name} and ${b.name} are ready to battle.`], winner: null, at: now };
-};
-const speed = (m: BattleMember) => m.level + monsters[m.species].rarity * 5 + monsters[m.species].height * 0.5;
-export const moveName = (species: number, slot: number) => slot ? "Quick Attack" : `${monsters[species].type.toLowerCase()} pulse`;
+  const sim = new Simulator({ formatid: toID("gen9customgame"), strictChoices: true });
+  sim.setPlayer("p1", { name: "p1", team: teamFor(a) });
+  sim.setPlayer("p2", { name: "p2", team: teamFor(b) });
+  for (const side of sim.sides) for (const mon of side.pokemon) {
+    for (const move of mon.moveSlots) move.pp = move.maxpp = Dex.moves.get(move.id).pp;
+  }
+  sim.makeChoices("default", "default");
+  const sides = { a: snapshot(sim.p1, a), b: snapshot(sim.p2, b) };
+  return { id, ...sides, turn: sim.turn, revision: 0, terrain, winner: null, at: now,
+    events: describe(sim.log, sides).filter(e => e.kind !== "switch"), simulation: JSON.stringify(sim.toJSON()) };
+}
 
-/** Resolve one simultaneous turn after both trainers have chosen. Switching goes first, then move priority and speed. */
-export function chooseBattle(battle: Battle, id: string, choice: BattleChoice, random = Math.random): Battle {
-  if (battle.winner) throw new Error("This battle has ended.");
-  const next = structuredClone(battle), side = next.a.id === id ? next.a : next.b.id === id ? next.b : null;
-  if (!side) throw new Error("This trainer is not in the battle.");
-  if (side.choice) throw new Error("Already waiting for the other trainer.");
-  if (choice.kind === "switch" && (!Number.isInteger(choice.slot) || !side.team[choice.slot]?.hp || choice.slot === side.active)) throw new Error("Choose a healthy reserve Pokémon.");
-  if (choice.kind === "move" && choice.slot !== 0 && choice.slot !== 1) throw new Error("Unknown move.");
-  side.choice = choice;
-  if (!next.a.choice || !next.b.choice) return next;
-  const priority = (s: BattleSide) => s.choice!.kind === "switch" ? 2 : s.choice!.slot === 1 ? 1 : 0;
-  const order = [next.a, next.b].sort((x, y) => priority(y) - priority(x) || speed(y.team[y.active]) - speed(x.team[x.active]) || random() - 0.5);
-  const skipped = new Set<string>();
-  for (const actor of order) {
-    const target = actor === next.a ? next.b : next.a, action = actor.choice!;
-    if (skipped.has(actor.id) || !actor.team[actor.active].hp) continue;
-    if (action.kind === "switch") {
-      actor.active = action.slot;
-      next.log.push(`${actor.name} sent out ${monsters[actor.team[actor.active].species].name}.`);
-      continue;
-    }
-    const attacker = actor.team[actor.active], defender = target.team[target.active];
-    const type = (action.slot === 1 ? "NORMAL" : monsters[attacker.species].type) as Type;
-    const effect = effectiveness(type, typesOf(defender.species));
-    const stab = typesOf(attacker.species).includes(type) ? 1.5 : 1;
-    const critical = random() < 1 / 16;
-    const power = action.slot ? 40 : 60;
-    const attack = 40 + attacker.level * 1.2 + monsters[attacker.species].rarity * 8;
-    const defense = 40 + defender.level * 1.1 + monsters[defender.species].rarity * 8;
-    const damage = effect ? Math.max(1, Math.floor((((2 * attacker.level / 5 + 2) * power * attack / defense) / 50 + 2) * stab * effect * (critical ? 1.5 : 1) * (0.85 + random() * 0.15))) : 0;
-    defender.hp = Math.max(0, defender.hp - damage);
-    next.log.push(`${monsters[attacker.species].name} used ${moveName(attacker.species, action.slot)}. ${effect === 0 ? "It had no effect." : effect >= 2 ? "Super effective!" : effect < 1 ? "Not very effective." : ""}${critical ? " Critical hit!" : ""} ${damage} damage.`);
-    if (!defender.hp) {
-      next.log.push(`${monsters[defender.species].name} fainted.`);
-      const reserve = target.team.findIndex((m) => m.hp > 0);
-      if (reserve < 0) { next.winner = actor.id; break; }
-      skipped.add(target.id);
-      target.active = reserve;
-      next.log.push(`${target.name} sent out ${monsters[target.team[reserve].species].name}.`);
+const stats: Record<string, string> = { atk: "Attack", def: "Defense", spa: "Sp. Atk", spd: "Sp. Def", spe: "Speed", accuracy: "accuracy", evasion: "evasion" };
+const ailments: Record<string, string> = { slp: "asleep", psn: "poisoned", tox: "badly poisoned", brn: "burned", frz: "frozen", par: "paralyzed" };
+/** One ordered timeline for both screens. Split records contain both public and exact HP. */
+function describe(log: string[], sides: Pick<Battle, Seat>, before = sides) {
+  const hpBySlot = { a: before.a.team.map(m => m.hp), b: before.b.team.map(m => m.hp) };
+  const events: BattleEvent[] = [];
+  let attack: BattleEvent | undefined;
+  for (const line of extractChannelMessages(log.join("\n"), [-1])[-1]) {
+    const [, tag, who = "", value, amount] = line.split("|");
+    const actor: Seat = who.startsWith("p2") ? "b" : "a";
+    const side = sides[actor], slot = who.includes(": m") ? slotOf(who) : side.active;
+    const name = monsters[side.team[slot].species].name;
+    const push = (text: string, kind: BattleEvent["kind"] = "message", data: Partial<BattleEvent> = {}) => {
+      const event = { kind, actor, slot, text, ...data };
+      events.push(event);
+      return event;
+    };
+    switch (tag) {
+      case "move": {
+        const m = Dex.moves.get(value);
+        attack = push(name + " used " + m.name + "!", "move", { move: m.name, type: m.type, category: m.category, power: m.basePower });
+        break;
+      }
+      case "switch": case "drag":
+        attack = undefined;
+        push(side.name + " sent out " + name + "!", "switch", { hp: parseInt(amount) }); break;
+      case "-heal": case "-damage": {
+        const heal = tag === "-heal", hp = parseInt(value);
+        const cause = amount?.replace("[from] ", "");
+        if (!heal && !cause && attack && attack.actor !== actor) {
+          attack.loss = (attack.loss ?? 0) + (hpBySlot[actor][slot] - hp) / side.team[slot].maxHp;
+          attack.knockout = hp === 0;
+        }
+        hpBySlot[actor][slot] = hp;
+        push(heal ? name + " regained health!" : cause ? name + " took damage from " + cause + "." : "", heal ? "heal" : "damage", { hp });
+        break;
+      }
+      case "faint": push(name + " fainted!", "faint"); break;
+      case "-crit": if (attack) attack.critical = true; break;
+      case "-supereffective": if (attack) attack.effectiveness = 2; break;
+      case "-resisted": if (attack) attack.effectiveness = 0.5; break;
+      case "-miss": if (attack) attack.miss = true; push("The attack missed!"); break;
+      case "-immune": if (attack) attack.immune = true; push("It had no effect on " + name + "."); break;
+      case "-fail": if (attack) attack.failed = true; push("But it failed!"); break;
+      case "cant": push(name + (value === "flinch" ? " flinched!" : " couldn't move!")); break;
+      case "-status": push(name + " is " + (ailments[value] ?? value) + "!"); break;
+      case "-curestatus": push(name + " recovered!"); break;
+      case "-boost": case "-unboost":
+        push(name + "’s " + (stats[value] ?? value) + (+amount > 1 ? " sharply" : "") + (tag === "-boost" ? " rose!" : " fell!")); break;
+      case "-ability": push(name + " activated " + value + "!"); break;
+      case "-weather":
+        if (value !== "[upkeep]") push(({ RainDance: "Rain began to fall.", SunnyDay: "Sunlight intensified.", none: "The weather cleared." } as Record<string, string>)[who] ?? who);
+        break;
+      case "-start": if (value === "confusion") push(name + " became confused!"); break;
+      case "-hitcount": push("Hit " + value + " times!"); break;
     }
   }
-  next.a.choice = next.b.choice = null;
-  next.turn++; next.at = Date.now(); next.log = next.log.slice(-12);
-  return next;
+  return events;
 }
-export const surrender = (battle: Battle, loser: string): Battle => ({ ...battle, winner: battle.a.id === loser ? battle.b.id : battle.a.id, log: [...battle.log, `${battle.a.id === loser ? battle.a.name : battle.b.name} forfeited.`].slice(-12), at: Date.now() });
+
+/** Only resolve after every side with a decision has submitted. Forced replacements get their own request. */
+export function chooseBattle(battle: Match, id: string, choice: BattleChoice): Match {
+  if (battle.winner) throw new Error("This battle has ended.");
+  const seat = battle.a.id === id ? "a" : battle.b.id === id ? "b" : null;
+  if (!seat) throw new Error("This trainer is not in the battle.");
+  const side = battle[seat];
+  if (side.choice || side.need === "wait") throw new Error("Waiting for the other trainer.");
+  if (!Number.isInteger(choice?.slot)) throw new Error("Invalid choice.");
+  if (choice.kind === "switch") {
+    if (side.trapped || choice.slot === side.active || !side.team[choice.slot]?.hp) throw new Error("Choose a healthy reserve Pokémon.");
+  } else if (choice.kind !== "move" || side.need !== "move" || !side.moves[choice.slot] || side.moves[choice.slot].disabled) {
+    throw new Error("That move is unavailable.");
+  }
+  const next = { ...battle, [seat]: { ...side, choice: { kind: choice.kind, slot: choice.slot } }, at: Date.now() };
+  if ([next.a, next.b].some(s => !s.choice && s.need !== "wait")) return next;
+
+  const sim = Simulator.fromJSON(battle.simulation), start = sim.log.length;
+  for (const [player, selected] of [[sim.p1, next.a.choice], [sim.p2, next.b.choice]] as const) {
+    if (!selected) continue;
+    const position = selected.kind === "switch"
+      ? player.pokemon.findIndex(p => slotOf(p.name) === selected.slot) : selected.slot;
+    sim.choose(player.id, selected.kind + " " + (position + 1));
+  }
+  const sides = { a: snapshot(sim.p1, next.a), b: snapshot(sim.p2, next.b) };
+  const events = describe(sim.log.slice(start), sides, battle);
+  const winner = sim.ended ? sim.winner === "p1" ? next.a.id : sim.winner === "p2" ? next.b.id : "draw" : null;
+  // Only the simulator's current state needs to survive between turns.
+  const state = sim.toJSON();
+  state.log = [];
+  state.inputLog = [];
+  // A trainer can send a replacement faster than the other client polls.
+  const preceding = battle.a.need === "switch" || battle.b.need === "switch" ? battle.events : undefined;
+  return { ...next, ...sides, preceding, turn: sim.turn, revision: next.revision + 1, winner, events, simulation: JSON.stringify(state) };
+}
+
+export function surrender(battle: Match, loser: string): Match {
+  const actor = battle.a.id === loser ? "a" : "b";
+  return { ...battle, winner: actor === "a" ? battle.b.id : battle.a.id, revision: battle.revision + 1,
+    events: [{ kind: "message", actor, slot: battle[actor].active, text: battle[actor].name + " forfeited." }], at: Date.now() };
+}

@@ -2,9 +2,11 @@
 
 import { useEffect, useRef } from "react";
 import { DRAWN, emeraldFrameAt, loadEmeraldAnim } from "@/lib/town/art";
+import { monsters } from "@/lib/town/cast";
 import { FACES } from "@/lib/chat/sizes";
 import { SHEET, drawn } from "@/lib/town/walkers";
 
+const extraSheet = (dex: number) => dex === 494 ? "victini" : dex === 133 ? "eevee" : null;
 const wrap = (n: number) => ((Math.trunc(n) % FACES) + FACES) % FACES;
 type Extra = { className?: string; style?: React.CSSProperties };
 
@@ -49,7 +51,7 @@ const portrait = (src: string, i: number, across: number, size: number): React.C
 
 /** A Pokémon Emerald 32x32 party icon from monsters.png (8x5 grid of 2-frame bounce pairs). */
 export function Beast({ n, size = 26, bounce = false, className = "" }: { n: number; size?: number; bounce?: boolean; className?: string }) {
-  if (n >= 40) return <span aria-hidden className={`inline-block shrink-0 [image-rendering:pixelated] ${className}`} style={{ width: size, height: size, backgroundImage: `url(/town/wild/victini.png?v=${DRAWN})`, backgroundSize: `${8 * size}px ${8 * size}px` }} />;
+  if (extraSheet(monsters[n]?.dex)) return <span aria-hidden className={`inline-block shrink-0 [image-rendering:pixelated] ${className}`} style={{ width: size, height: size, backgroundImage: `url(/town/wild/${extraSheet(monsters[n]?.dex)}.png?v=${DRAWN})`, backgroundSize: `${8 * size}px ${8 * size}px` }} />;
   const x = (n % 8) * 2 * size, y = Math.floor(n / 8) * size;
   return (
     <span
@@ -70,7 +72,7 @@ export function Beast({ n, size = 26, bounce = false, className = "" }: { n: num
 
 /** A Pokémon portrait from monster-faces.png (Mystery Dungeon 2 monochrome portraits, 8x5 grid of 38x38). */
 export const BeastFace = ({ n, size = 57, className = "" }: { n: number; size?: number; className?: string }) => (
-  <span aria-hidden className={`inline-block shrink-0 ${className}`} style={n >= 40 ? { width: size, height: size, backgroundImage: `url(/town/wild/victini.png?v=${DRAWN})`, backgroundSize: `${8 * size}px ${8 * size}px`, imageRendering: "pixelated" } : { ...portrait("monster-faces", n, 8, size), imageRendering: "pixelated" }} />
+  <span aria-hidden className={`inline-block shrink-0 ${className}`} style={extraSheet(monsters[n]?.dex) ? { width: size, height: size, backgroundImage: `url(/town/wild/${extraSheet(monsters[n]?.dex)}.png?v=${DRAWN})`, backgroundSize: `${8 * size}px ${8 * size}px`, imageRendering: "pixelated" } : { ...portrait("monster-faces", n, 8, size), imageRendering: "pixelated" }} />
 );
 
 /**
@@ -86,8 +88,8 @@ export function EmeraldAnimSprite({ dex, size = 58, replayKey = 0, className = "
     const g = el.getContext("2d");
     if (!g) return;
     const start = performance.now();
-    if (dex === 494) {
-      const img = new Image(); img.src = `/town/wild/victini.png?v=${DRAWN}`;
+    if (extraSheet(dex)) {
+      const img = new Image(); img.src = `/town/wild/${extraSheet(dex)}.png?v=${DRAWN}`;
       const draw = (now: number) => { if (stop) return; raf = requestAnimationFrame(draw); if (!img.complete) return; g.clearRect(0, 0, size, size); g.imageSmoothingEnabled = false; g.drawImage(img, Math.floor((now - start) / 170) % 4 * 32, 0, 32, 32, 2, 2, size - 4, size - 4); };
       raf = requestAnimationFrame(draw);
       return () => { stop = true; cancelAnimationFrame(raf); };

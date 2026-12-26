@@ -448,8 +448,9 @@ export function openTown(canvas: HTMLCanvasElement, art: Art, hooks: Hooks, visi
     if (monsters[monster].rarity === 3) {
       const dex = monsters[monster].dex;
       save.sightings = { ...save.sightings, [dex]: (save.sightings?.[dex] ?? 0) + 1 };
-      store();
     }
+    // Publish the same luck and sighting count the throw will use.
+    store();
     void loadEmeraldAnim(monsters[monster].dex);
     wild = { phase: "shock", at: now, monster, x: me.x + dx, y: me.y + dy, dir: towards(me.x + dx, me.y + dy, me.x, me.y), water: onShore || surfing, win: false, shakes: 0, told: 0 };
     save.first = false; me.alert = now; goal = null; me.queue = []; me.dir = towards(me.x, me.y, wild.x, wild.y);
@@ -807,7 +808,7 @@ export function openTown(canvas: HTMLCanvasElement, art: Art, hooks: Hooks, visi
     pussycat(g, art, s.cat!, row, column, x, y);
     if (row === ROW.sleep && column < 2) { const q = (now % 3800) / 3800; if (q < 0.62) { const zx = Math.round(x + 15 + Math.sin(q * 9) * 2), zy = Math.round(y - 1 - q * 15); g.globalAlpha = 1 - q / 0.62; g.fillStyle = "#ececef"; for (const [i, j, w] of [[0, 0, 3], [2, 1, 1], [1, 2, 1], [0, 3, 3]]) g.fillRect(zx + i, zy + j, w, 1); g.globalAlpha = 1; } }
   };
-  let surfOn = false, surfAt = -1e9;
+  let surfOn = false, surfAt = -1e9, inBattle = false;
   /** A small pointed board, with a stripe and a moving wake. */
   const board = (x: number, y: number, dir: number, now: number, alpha: number) => {
     const vertical = dir === 0 || dir === 3;
@@ -1642,7 +1643,7 @@ export function openTown(canvas: HTMLCanvasElement, art: Art, hooks: Hooks, visi
   const tick = (now: number) => {
     if (stopped) return;
     frame = requestAnimationFrame(tick);
-    if (document.hidden) { last = now; return; }
+    if (document.hidden || inBattle) { last = now; return; }
     if (!visitor && now - last < 32) return;
     const dt = Math.min(80, now - (last || now)); last = now;
     if (scene === "town") {
@@ -1664,6 +1665,10 @@ export function openTown(canvas: HTMLCanvasElement, art: Art, hooks: Hooks, visi
     resize: (across?: number) => { resize(across); if (last && !stopped) draw_(performance.now()); }, // drawn at once, so there is never an empty frame
     /** How many pixels at the foot of the picture the form in the truck covers. The truck stays in what is left. */
     under: (px: number) => { under = px; },
+    battle(active: boolean) {
+      inBattle = active;
+      if (active) { goal = null; held = null; run = false; if (me) me.queue = []; }
+    },
     stop: () => { stopped = true; cancelAnimationFrame(frame); ambient.stop(); if (scene === "town" && !arrive) store(); },
     press: (dir: Dir | null) => { held = dir; if (dir !== null) startleSocial(performance.now()); },
     run: (on: boolean) => { run = on; },
@@ -1717,7 +1722,7 @@ export function openTown(canvas: HTMLCanvasElement, art: Art, hooks: Hooks, visi
     become(name: string, face: number) { if (me) { if (me.face !== face) changed = performance.now(); me.name = name; me.face = face; } },
     throwBall() {
       if (!wild || wild.phase !== "choose" || save.balls < 1) return;
-      save.balls--; wild.win = Math.random() < captureOdds(wild.monster, save.sightings); wild.shakes = wild.win ? 3 : Math.floor(Math.random() * 3);
+      save.balls--; wild.win = Math.random() < captureOdds(wild.monster, save.sightings, save.luck); wild.shakes = wild.win ? 3 : Math.floor(Math.random() * 3);
       phase("throw", performance.now());
       store(); hooks.meet?.({ monster: wild.monster, phase: "throw", shakes: 0 });
     },

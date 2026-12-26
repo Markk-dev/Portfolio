@@ -1,4 +1,4 @@
-import { CATCH, LUCKY, isWaterMon, monsters, oddsAt } from "./cast.ts";
+import { CATCH, LUCKY, isWaterMon, luckOf, monsters, oddsAt } from "./cast.ts";
 
 export type Sightings = Record<string, number>;
 export type EncounterPlace = "land" | "shore" | "surf";
@@ -38,5 +38,6 @@ export function encounter(team: number[], steps: number, x: number, y: number, p
   }
   return pool[Math.floor(random() * pool.length)];
 }
-export const captureOdds = (i: number, sightings: Sightings = {}) => monsters[i].rarity === 3
-  ? legendaryCatch(sightings[monsters[i].dex] ?? 1) : CATCH[monsters[i].rarity];
+export const captureOdds = (i: number, sightings: Sightings = {}, steps = 0) => monsters[i].rarity === 3
+  ? legendaryCatch(sightings[monsters[i].dex] ?? 1)
+  : Math.round(100 * CATCH[monsters[i].rarity] + 20 * luckOf(steps)) / 100;

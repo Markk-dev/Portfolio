@@ -10,7 +10,14 @@ Pokémon & Emerald animations
   Original sprites © Nintendo / Game Freak / Creatures Inc.
   Changes made: curated Hoenn/Emerald roster of 40 Pokémon, converted to the town's five-grey monochrome palette and packed into sprite sheets via scripts/town-sprites.mjs.
 
-Overworld visitors and Victini
+Trainer battles
+  Source files supplied by Mark Vincent Madrid from the Pokémon BW and DPPt sprite folders,
+  Pokémon Platinum Battle Backgrounds and Pokémon Emerald Battle Introductions.
+  Original Pokémon artwork © Nintendo / Game Freak / Creatures Inc.
+  The battle sheets use new poses, monochrome shading and ordered dithering.
+  Rebuild with node --experimental-strip-types scripts/build-town-battle.mjs [folder containing the sprite library and sheets]
+
+Overworld visitors, Victini and Eevee
   Sprite sheets supplied by Mark Vincent Madrid (public/town/wild/source).
   Pokémon sprites © Nintendo / Game Freak / Creatures Inc.
   Changes made: converted to monochrome for the town via scripts/build-town-wild.mjs.

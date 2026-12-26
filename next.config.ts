@@ -1,6 +1,7 @@
 import type { NextConfig } from "next";
 
 const config: NextConfig = {
+  serverExternalPackages: ["@pkmn/sim"],
   poweredByHeader: false,
   // links to the old portfolio's project pages keep working
   redirects: async () =>
