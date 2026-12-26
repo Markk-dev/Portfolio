@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import type { Partner } from "@/lib/town/gifts";
 import type { BattleChoice } from "@/lib/town/battle";
 import type { BattleStatus, RequestAction } from "@/lib/town/battle-room";
 
@@ -15,14 +16,14 @@ export function useBattleRoom(enabled: boolean, player: Player | null, save: Tea
   const [remaining, setRemaining] = useState(0);
   const sent = useRef(false), version = useRef(0), lastNotice = useRef("");
   const visitor = player?.visitor;
-  const pending = status?.outgoing ?? status?.offer;
+  const pending = status?.outgoing ?? status?.offer ?? status?.gift;
   const live = Boolean(pending || status?.battle);
   const apply = (data: BattleStatus) => {
     if (data.notice && data.notice.id !== lastNotice.current) {
       lastNotice.current = data.notice.id;
       setNotice(data.notice.text);
     }
-    if (data.battle || data.outgoing || data.offer) setNotice("");
+    if (data.battle || data.outgoing || data.offer || data.gift) setNotice("");
     setStatus(data);
   };
 
@@ -49,7 +50,7 @@ export function useBattleRoom(enabled: boolean, player: Player | null, save: Tea
     const tick = () => {
       const seconds = Math.max(0, Math.ceil((pending.until - Date.now()) / 1000));
       setRemaining(seconds);
-      if (!seconds && !sent.current) {
+      if (!seconds && !sent.current && !("accepted" in pending)) {
         if ("name" in pending) {
           lastNotice.current = pending.id;
           setNotice(pending.name + " didn’t accept in time.");
@@ -69,8 +70,8 @@ export function useBattleRoom(enabled: boolean, player: Player | null, save: Tea
     return () => clearTimeout(timer);
   }, [notice, error]);
 
-  const act = async (action: RequestAction["action"], target?: string, choice?: BattleChoice) => {
-    if (!player?.name || sent.current) return;
+  const act = async (action: RequestAction["action"], target?: string, choice?: BattleChoice, gift?: Partner) => {
+    if (!player?.name || sent.current) return false;
     sent.current = true;
     version.current++;
     setBusy(true); setError(""); setNotice("");
@@ -78,14 +79,17 @@ export function useBattleRoom(enabled: boolean, player: Player | null, save: Tea
       const battle = status?.battle;
       const res = await fetch("/api/town/battle", {
         method: "POST", headers: { "Content-Type": "application/json" }, signal: AbortSignal.timeout(8000),
-        body: JSON.stringify({ ...player, team: save.team, levels: save.levels, action, target, choice,
+        body: JSON.stringify({ visitor: player.visitor, name: player.name, face: player.face, team: save.team, levels: save.levels, action, target, choice,
+          slot: gift?.slot, progress: gift?.progress,
           id: battle?.id ?? pending?.id, revision: battle?.revision }),
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || "Battle unavailable.");
       apply(data);
+      return true;
     } catch (err) {
       setError(err instanceof Error ? err.message : "Battle unavailable.");
+      return false;
     } finally {
       sent.current = false; setBusy(false);
     }

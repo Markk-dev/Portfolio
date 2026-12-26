@@ -22,13 +22,26 @@ export async function POST(request: Request) {
   const me = { id, name: checked.value, face: faceFrom(body.face), team: body.team as number[], levels: body.levels as number[] };
   const { action } = body;
   try {
-    if (action === "invite") {
+    if (action === "invite" || action === "give") {
       if (typeof body.target !== "string" || !/^[a-f0-9]{10}$/.test(body.target)) return invalid();
       const target = await townPlayer(body.target);
       if (!target) throw new Error("That trainer has left town.");
+      if (action === "give") {
+        const sender = await townPlayer(id);
+        if (!sender) throw new Error("Reconnect to town before giving a Pokémon.");
+        return Response.json(await writeBattle(me, { action, target, present: sender.t, slot: body.slot as number, progress: body.progress as number }), { headers });
+      }
       return Response.json(await writeBattle(me, { action, target }), { headers });
     }
     if (typeof body.id !== "string") return invalid();
+    if (action === "takeGift") {
+      const { gift } = await readBattle(id);
+      if (!gift || gift.to !== id || gift.id !== body.id) throw new Error("This gift is no longer open.");
+      const sender = await townPlayer(gift.from);
+      return Response.json(await writeBattle(me, { action, id: body.id, present: sender?.t ?? null }), { headers });
+    }
+    if (action === "declineGift" || action === "cancelGift" || action === "ackGift")
+      return Response.json(await writeBattle(me, { action, id: body.id }), { headers });
     if (action === "choose") {
       return Response.json(await writeBattle(me, { action, id: body.id, revision: Number(body.revision), choice: body.choice as BattleChoice }), { headers });
     }

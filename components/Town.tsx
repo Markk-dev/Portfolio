@@ -1,5 +1,6 @@
 "use client";
 
+import { TownGift } from "./TownGift";
 import { TownBox as Box } from "./TownBox";
 
 import Link from "next/link";
@@ -48,6 +49,7 @@ function load(): Save | null {
       const team = (Array.isArray(s.team) ? s.team : []).filter((n: unknown) => whole(n, 0, monsters.length - 1, -1) >= 0).slice(0, TEAM) as number[];
       return {
         balls,
+        lastGift: typeof s.lastGift === "string" ? s.lastGift : undefined,
         team,
         levels: team.map((m, i) => whole(s.levels?.[i], 1, 100, startingLevel(m))),
         growth: team.map((_, i) => whole(s.growth?.[i], 0, 17, 0)),
@@ -74,6 +76,9 @@ export function Town({ messages, spoken, focus, onTalk, onScene, onSaid }: { mes
   const [slot, setSlot] = useState<number | null>(null);
   const [wardrobe, setWardrobe] = useState(false);
   const [releaseNotice, setReleaseNotice] = useState("");
+  const [giving, setGiving] = useState(false);
+  const [giftNotice, setGiftNotice] = useState("");
+  const [deliveryBlocked, setDeliveryBlocked] = useState("");
   const [people, setPeople] = useState(1);
   const [visitors, setVisitors] = useState<Pick<Player, "id" | "name" | "face" | "t">[]>([]);
   const [moved, setMoved] = useState(false);
@@ -81,6 +86,31 @@ export function Town({ messages, spoken, focus, onTalk, onScene, onSaid }: { mes
   const { status: battleStatus, notice, error: battleError, busy: posting, act: battleAction, remaining } = useBattleRoom(scene === "town", me, save);
   const fighting = Boolean(battleStatus?.battle);
   const invitation = battleStatus?.offer;
+  const gift = battleStatus?.gift;
+  const gifting = Boolean(!fighting && !invitation && !meet && !talk && !wardrobe && !deliveryBlocked && (gift || (giving && slot !== null)));
+  useEffect(() => { town.current?.holdParty(gifting); }, [gifting, scene]);
+  useEffect(() => {
+    setDeliveryBlocked("");
+    if (gift || fighting) { setGiving(false); setSlot(null); setReleaseNotice(""); }
+  }, [gift?.id, fighting]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    // Unacknowledged receipts are retried on each poll, including after a reload.
+    if (!gift?.accepted || !battleStatus || !town.current || meet || scene !== "town") return;
+    const sending = gift.from === battleStatus.you;
+    if (!town.current.deliver(gift, battleStatus.you)) {
+      setDeliveryBlocked(!sending && save.team.length >= TEAM ? "Make room in your party to receive your gift." : "Gift pending. Check browser storage and return to shore.");
+      return;
+    }
+    setDeliveryBlocked("");
+    const name = monsters[gift.species].name;
+    setGiftNotice(sending ? `${gift.recipient} accepted ${name}!` : `${gift.sender} gave you ${name}!`);
+    void battleAction("ackGift");
+  }, [gift, meet, scene]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    if (!giftNotice) return;
+    const timer = setTimeout(() => setGiftNotice(""), 5000);
+    return () => clearTimeout(timer);
+  }, [giftNotice]);
   useEffect(() => { town.current?.battle(fighting); }, [fighting, scene]);
   useEffect(() => {
     if (invitation && save.team.length < 3) void battleAction("decline");
@@ -99,7 +129,7 @@ export function Town({ messages, spoken, focus, onTalk, onScene, onSaid }: { mes
     if ((id === "mark" || id === "girl") && g.balls === 0) town.current?.refillBalls();
   };
   const openSlot = (i: number) => {
-    setSlot(i); setReleaseNotice("");
+    setSlot(i); setGiving(false); setReleaseNotice("");
     town.current?.cheer(i);
   };
   const known = Boolean(me);
@@ -131,7 +161,11 @@ export function Town({ messages, spoken, focus, onTalk, onScene, onSaid }: { mes
             return data.claimed;
           } catch { return false; }
         },
-        save: (s) => { setSave(s); try { localStorage.setItem(STORE, JSON.stringify(s)); } catch {} },
+        save: (s, delivery) => {
+          try { localStorage.setItem(STORE, JSON.stringify(s)); } catch { if (delivery) return false; }
+          setSave(s);
+          return true;
+        },
         stir: () => stir(),
         scene: (s) => { setScene(s); tell.current.onScene?.(s); if (s === "town") { box.current?.focus({ preventScroll: true }); setTimeout(() => { if (!stopped) chat("mark"); }, 1500); } },
       }, { name: who.current!.name || "guest", face: who.current!.face, save: saved ?? NEW, truck }));
@@ -156,7 +190,7 @@ export function Town({ messages, spoken, focus, onTalk, onScene, onSaid }: { mes
             const places = rest.map((p) => `${p.id}${p.n}.${p.a}`).join();
             if (places !== before) { before = places; lively = performance.now(); }
             t.hear(rest); others = rest.length; misses = 0; setPeople(others + 1);
-            setVisitors([...rest].sort((a, b) => a.id.localeCompare(b.id)).slice(0, 3));
+            setVisitors([...rest].sort((a, b) => a.id.localeCompare(b.id)));
             if (said !== undefined) tell.current.onSaid?.(said);
           } catch { if (!stopped && ++misses > 2) { t.hear([]); others = 0; setPeople(1); setVisitors([]); } } // one lost answer on a train is no reason for everyone to vanish
           asking = false;
@@ -195,6 +229,11 @@ export function Town({ messages, spoken, focus, onTalk, onScene, onSaid }: { mes
   const down = useRef<string[]>([]);
   const release = () => { down.current = []; town.current?.press(null); town.current?.run(false); };
   const key = (e: React.KeyboardEvent, on: boolean) => {
+    if (gifting && e.key === "Escape") {
+      e.stopPropagation(); e.preventDefault();
+      if (on && !posting && !gift) setGiving(false);
+      return;
+    }
     if (fighting && e.key !== "Tab") { if (e.key === "Escape") e.preventDefault(); return; }
     if (e.key === "Shift") { town.current?.run(on); return; }
     if (e.ctrlKey || e.metaKey || e.altKey || (e.target as HTMLElement).tagName === "INPUT") return;
@@ -202,8 +241,8 @@ export function Town({ messages, spoken, focus, onTalk, onScene, onSaid }: { mes
     const dir = KEYS[e.code];
     if (dir !== undefined) {
       e.preventDefault();
-      if (talk || meet || slot !== null || wardrobe || battleStatus?.battle) { // arrows move between a box's buttons
-        if (on && !e.repeat) { const all = [...box.current!.querySelectorAll<HTMLElement>("[data-choice]")], i = all.indexOf(document.activeElement as HTMLElement); if (all.length) all[(i + (dir === 0 || dir === 2 ? 1 : all.length - 1)) % all.length]?.focus(); }
+      if (talk || meet || slot !== null || wardrobe || gifting || fighting) { // arrows move between a box's buttons
+        if (on && !e.repeat) { const all = [...box.current!.querySelectorAll<HTMLElement>("[data-choice]:not(:disabled):not([inert] *)")], i = all.indexOf(document.activeElement as HTMLElement); if (all.length) all[(i + (dir === 0 || dir === 2 ? 1 : all.length - 1)) % all.length]?.focus(); }
         return;
       }
       down.current = down.current.filter((k) => k !== e.code); if (on) { down.current.unshift(e.code); setMoved(true); }
@@ -211,9 +250,9 @@ export function Town({ messages, spoken, focus, onTalk, onScene, onSaid }: { mes
     } else if (on && !e.repeat && e.target === box.current && ["Space", "Enter", "KeyE"].includes(e.code)) { e.preventDefault(); if (talk) next(); else town.current?.act(); }
     else if (on && e.key === "Escape" && (talk || slot !== null || wardrobe)) { e.preventDefault(); e.stopPropagation(); if (talk) endTalk(); setSlot(null); setWardrobe(false); }
   };
-  useEffect(() => { if (talk || meet || slot !== null || wardrobe || fighting) release(); }, [talk, meet, slot, wardrobe, fighting]);
+  useEffect(() => { if (talk || meet || slot !== null || wardrobe || fighting || gifting) release(); }, [talk, meet, slot, wardrobe, fighting, gifting]);
 
-  const inTown = scene === "town", open = Boolean(talk || meet || slot !== null || wardrobe || battleStatus?.battle);
+  const inTown = scene === "town", open = Boolean(talk || meet || slot !== null || wardrobe || gifting || fighting);
   const beast = meet ? monsters[meet.monster] : null;
   const inspected = slot !== null && save.team[slot] !== undefined ? monsters[save.team[slot]] : null;
 
@@ -233,7 +272,7 @@ export function Town({ messages, spoken, focus, onTalk, onScene, onSaid }: { mes
             {me && (
               <button
                 type="button"
-                disabled={Boolean(meet || talk)}
+                disabled={Boolean(meet || talk || gifting)}
                 onClick={() => { setSlot(null); setWardrobe((v) => !v); }}
                 aria-label={`Your character: ${acts[me.face]?.name}. Choose another`}
                 title={`${acts[me.face]?.name}. Choose another character`}
@@ -254,7 +293,7 @@ export function Town({ messages, spoken, focus, onTalk, onScene, onSaid }: { mes
                   ) : (
                     <button
                       type="button"
-                      disabled={Boolean(meet)}
+                      disabled={Boolean(meet || gifting)}
                       onClick={() => { if (!talk) openSlot(i); }}
                       aria-label={`${monsters[save.team[i]].name}, ${RARITY[monsters[save.team[i]].rarity]}`}
                       title={`Talk to ${monsters[save.team[i]].name}`}
@@ -273,7 +312,7 @@ export function Town({ messages, spoken, focus, onTalk, onScene, onSaid }: { mes
             </span>
             {visitors.length > 0 && (
               <span className="flex items-center gap-1 border-l border-line pl-2" role="group" aria-label={`${people} players in town including you`} title={`${people} players in town`}>
-                {visitors.map((p) => <button key={p.id} type="button" disabled={posting || Boolean(battleStatus?.outgoing || invitation || meet || talk)} onClick={() => void battleAction("invite", p.id)} title={`Challenge ${p.name} to a Pokémon battle (3 Pokémon minimum)`} aria-label={`Challenge ${p.name} to battle`} className="disabled:opacity-50"><Face n={p.face} size={24} /></button>)}
+                {visitors.slice(0, 3).map((p) => <button key={p.id} type="button" disabled={posting || Boolean(battleStatus?.outgoing || invitation || gift || giving || meet || talk)} onClick={() => void battleAction("invite", p.id)} title={`Challenge ${p.name} to a Pokémon battle (3 Pokémon minimum)`} aria-label={`Challenge ${p.name} to battle`} className="disabled:opacity-50"><Face n={p.face} size={24} /></button>)}
                 {people > 4 && <span className="pixel text-[12px] text-mute">3+</span>}
               </span>
             )}
@@ -390,7 +429,7 @@ export function Town({ messages, spoken, focus, onTalk, onScene, onSaid }: { mes
           </div>
         </Box>
       )}</Stay>
-      <Stay show={Boolean(slot !== null && inspected && !meet && !talk && !wardrobe)}>{slot !== null && inspected && !meet && !talk && !wardrobe && (
+      <Stay show={Boolean(slot !== null && inspected && !meet && !talk && !wardrobe && !gifting && !fighting)}>{slot !== null && inspected && !meet && !talk && !wardrobe && !gifting && !fighting && (
         <Box label={inspected.name} compact>
           <div className="flex items-start gap-3">
             <span className="pixel-box grid size-[48px] shrink-0 place-items-center overflow-hidden bg-raise">
@@ -405,20 +444,38 @@ export function Town({ messages, spoken, focus, onTalk, onScene, onSaid }: { mes
                 <span className="ml-auto font-mono text-[10px] leading-4 text-mute">{inspected.type} · {RARITY[inspected.rarity]}</span>
               </p>
               <Typed key={inspected.dex} text={partnerLine(inspected)} className="mt-0.5 min-h-5 text-[12.5px] leading-[18px]" />
-              <div className="mt-0.5 flex justify-end">
-                <button data-choice ref={take} type="button" onClick={() => {
-                  if (!town.current?.letGo(slot)) { setReleaseNotice("Return to shore before releasing a surfing partner."); return; }
-                  setSlot(null); box.current?.focus({ preventScroll: true });
-                }} className="pixel h-7 px-1.5 text-[12px] text-red-400 hover:text-red-300 focus-visible:underline">remove</button>
-              </div>
-              {releaseNotice && <p role="status" className="text-[12px] text-mute">{releaseNotice}</p>}
             </div>
           </div>
+          <div className="mt-1 flex justify-between">
+            <button data-choice ref={take} type="button" disabled={posting || Boolean(gift || invitation || battleStatus?.outgoing)} onClick={() => {
+              if (!town.current?.giftPartner(slot)) { setReleaseNotice("Return to shore before giving a surfing partner."); return; }
+              setReleaseNotice(""); setGiving(true);
+            }} className="pixel h-8 px-1.5 text-[13px] text-soft hover:text-ink focus-visible:underline disabled:opacity-50">give</button>
+            <button data-choice type="button" onClick={() => {
+              if (!town.current?.letGo(slot)) { setReleaseNotice("Return to shore before releasing a surfing partner."); return; }
+              setSlot(null); box.current?.focus({ preventScroll: true });
+            }} className="pixel h-8 px-1.5 text-[13px] text-red-400 hover:text-red-300 focus-visible:underline">remove</button>
+          </div>
+          {releaseNotice && <p role="status" className="text-[12px] text-mute">{releaseNotice}</p>}
         </Box>
       )}</Stay>
-      {inTown && !fighting && (battleError || notice || battleStatus?.outgoing) && (
+      {inTown && gifting && (gift || inspected) && (
+        <TownGift key={gift?.id ?? "picker"} gift={gift} you={battleStatus?.you}
+          species={gift?.species ?? save.team[slot!]} level={gift?.level ?? save.levels[slot!]}
+          visitors={visitors} posting={posting} remaining={remaining} error={battleError || releaseNotice}
+          back={() => { setGiving(false); setReleaseNotice(""); }}
+          give={async id => {
+            if (slot === null) return;
+            const partner = town.current?.giftPartner(slot);
+            if (!partner) { setReleaseNotice("Return to shore before giving a surfing partner."); return; }
+            if (await battleAction("give", id, undefined, partner)) { setGiving(false); setSlot(null); }
+          }}
+          reply={action => void battleAction(action)}
+        />
+      )}
+      {inTown && !fighting && !gifting && !open && (battleError || notice || deliveryBlocked || giftNotice || battleStatus?.outgoing) && (
         <div role="status" className="absolute bottom-10 inset-x-2 z-20 flex items-center justify-between gap-2 bg-bg/95 px-3 py-2 font-mono text-[12px] text-ink">
-          {battleError || notice || <span>Waiting for {battleStatus?.outgoing?.name}… {remaining}s</span>}
+          {battleError || notice || deliveryBlocked || giftNotice || <span>Waiting for {battleStatus?.outgoing?.name}… {remaining}s</span>}
           {battleStatus?.outgoing && <button type="button" className="pixel p-1 text-mute hover:text-ink" disabled={posting} onClick={() => void battleAction("cancel")}>cancel</button>}
         </div>
       )}

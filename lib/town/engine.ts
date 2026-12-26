@@ -33,6 +33,7 @@ import {
 } from "./art";
 import { BAYER, CLOUDS, GREY } from "./ground";
 import { SEEN, type Player, type Wire } from "./wire";
+import { deliveredParty, partnerAt, type Gift } from "./gifts";
 import { grow, startingLevel } from "./progression";
 import { openAmbient } from "./ambient";
 import { SNOW, type Festival } from "./calendar";
@@ -43,7 +44,7 @@ import { cats, drawn, outOn, walkers } from "./walkers";
 import { ROW, naps, picture, stay } from "./cats";
 
 /** "found" are the hidden Pokéballs already picked up on that day. */
-export type Save = { balls: number; team: number[]; levels: number[]; growth: number[]; luck: number; x: number; y: number; first: boolean; sightings?: Sightings; found: { day: number; at: number[] } };
+export type Save = { lastGift?: string; balls: number; team: number[]; levels: number[]; growth: number[]; luck: number; x: number; y: number; first: boolean; sightings?: Sightings; found: { day: number; at: number[] } };
 export const NEW: Save = { balls: BALLS, team: [], levels: [], growth: [], luck: 0, x: ARRIVE[0], y: ARRIVE[1] + 1, first: true, found: { day: 0, at: [] } };
 /** The most Pokéballs a bag holds. */
 export const BAG = 99;
@@ -55,7 +56,7 @@ type Hooks = {
   read?: (id: string) => void;
   pet?: (slot: number) => void;
   meet?: (m: Meet | null) => void;
-  save?: (s: Save) => void;
+  save?: (s: Save, delivery?: boolean) => boolean | void;
   scene?: (s: "truck" | "town") => void;
   /** The visitor took a step or did something, so the others should hear of it. */
   stir?: () => void;
@@ -411,7 +412,8 @@ export function openTown(canvas: HTMLCanvasElement, art: Art, hooks: Hooks, visi
     return true;
   };
   const store = () => { if (me) { save.x = me.x; save.y = me.y; hooks.save?.({ ...save, team: [...save.team], levels: [...save.levels], growth: [...save.growth] }); } };
-  const busy = () => Boolean(wild) || reading || scene !== "town" || arrive > 0;
+  let choosingGift = false;
+  const busy = () => choosingGift || Boolean(wild) || reading || scene !== "town" || arrive > 0;
 
   const mateSpots = (s: Someone, now = performance.now()): { slot: number; x: number; y: number; tileX: number; tileY: number }[] => {
     const out: { slot: number; x: number; y: number; tileX: number; tileY: number }[] = [];
@@ -427,7 +429,7 @@ export function openTown(canvas: HTMLCanvasElement, art: Art, hooks: Hooks, visi
 
   /* ── direct overworld wild encounter: tall grass = land/air Pokémon, shallow shore = Water Pokémon ── */
   const search = (now: number) => {
-    if (!me || save.balls < 1 || save.team.length >= TEAM) return;
+    if (!me || choosingGift || save.balls < 1 || save.team.length >= TEAM) return;
     const onShore = inShore(me.x, me.y);
     const surfing = surfTile(me.x, me.y);
     const onGrass = inTall(me.x, me.y);
@@ -1727,8 +1729,37 @@ export function openTown(canvas: HTMLCanvasElement, art: Art, hooks: Hooks, visi
       store(); hooks.meet?.({ monster: wild.monster, phase: "throw", shakes: 0 });
     },
     leave() { if (wild?.phase === "choose") { sendOff(wild.monster, { x: wild.x * TILE + 8, y: wild.y * TILE + 14 }, me); wild = null; hooks.meet?.(null); idleSince = performance.now(); store(); } },
-    letGo(i: number) {
+    holdParty(active: boolean) {
+      choosingGift = active;
+      if (active && me) { goal = null; held = null; run = false; me.queue = []; }
+    },
+    giftPartner(slot: number) {
+      if (!me || wild || inBattle || (surfTile(me.x, me.y) && !canSurf(save.team.filter((_, i) => i !== slot)))) return null;
+      store(); // Include any steps since the last periodic save.
+      return partnerAt(save, slot, save.growth[slot]);
+    },
+    deliver(gift: Gift, you: string) {
       if (!me || wild) return false;
+      if (save.lastGift === gift.id) return true;
+      const next = deliveredParty(save, gift, you);
+      if (!next || (surfTile(me.x, me.y) && !canSurf(next.team))) return false;
+      const persisted = { ...save, ...next, x: me.x, y: me.y };
+      if (hooks.save?.(persisted, true) !== true) return false;
+      social = null; evolution = null; cheered = null;
+      if (gift.from === you) {
+        if (me.mates[gift.slot]) sendOff(gift.species, me.mates[gift.slot], me);
+        me.mates.splice(gift.slot, 1);
+      } else {
+        cheered = { slot: next.team.length - 1, at: performance.now() };
+        me.act = performance.now();
+      }
+      save.team = me.team = [...next.team];
+      save.levels = [...next.levels]; save.growth = [...next.growth]; save.lastGift = gift.id;
+      hooks.stir?.();
+      return true;
+    },
+    letGo(i: number) {
+      if (!me || wild || choosingGift) return false;
       if (surfTile(me.x, me.y) && !canSurf(save.team.filter((_, slot) => slot !== i))) return false;
       if (me.mates[i]) sendOff(save.team[i], me.mates[i], me);
       save.team.splice(i, 1); save.levels.splice(i, 1); save.growth.splice(i, 1); me.mates.splice(i, 1); social = null; store(); return true;
