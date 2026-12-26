@@ -1,9 +1,11 @@
-import { BALLS, CATCH, FIND, FIRST, TEAM, actFor, draw, folk, isWaterMon, luckOf, monsters, overworldSize } from "./cast";
+import { canSurf, captureOdds, encounter, type Sightings } from "./encounters";
+import { carrierFor, surfaceAnchor } from "./carry";
+import { BALLS, FIND, FIRST, LUCKY, TEAM, actFor, folk, isWaterMon, luckOf, monsters, overworldSize } from "./cast";
 import { openLens } from "./lens";
 import { openMarker } from "./marker";
 import { openFarewell } from "./farewell";
 import { openShore, sinks } from "./shore";
-import { ARRIVE, DOORS, EDGE, H, HANGOUTS, HIDEOUTS, STEP, TILE, W, blocked, clearLine, ground, hiddenOn, inShore, inTall, inWater, lilies, NOOKS, nudge, perch, perched, pointClear, readable, route, routeFree, smoothWaypoints, stroll, things, type Dir } from "./map";
+import { ARRIVE, CAVE, DOORS, EDGE, H, HANGOUTS, HIDEOUTS, STEP, TILE, W, blocked, clearLine, ground, hill, hiddenOn, inShore, inTall, inWater, lilies, NOOKS, nudge, perch, perched, pointClear, readable, route, routeFree, smoothWaypoints, stroll, things, type Dir } from "./map";
 import {
   FLOWERS,
   at,
@@ -39,7 +41,7 @@ import { cats, drawn, outOn, walkers } from "./walkers";
 import { ROW, naps, picture, stay } from "./cats";
 
 /** "found" are the hidden Pokéballs already picked up on that day. */
-export type Save = { balls: number; team: number[]; luck: number; x: number; y: number; first: boolean; found: { day: number; at: number[] } };
+export type Save = { balls: number; team: number[]; luck: number; x: number; y: number; first: boolean; sightings?: Sightings; found: { day: number; at: number[] } };
 export const NEW: Save = { balls: BALLS, team: [], luck: 0, x: ARRIVE[0], y: ARRIVE[1] + 1, first: true, found: { day: 0, at: [] } };
 /** The most Pokéballs a bag holds. */
 export const BAG = 99;
@@ -71,6 +73,7 @@ type MateState = {
   path: [number, number][]; pathGoal: string; pathAt: number;
   /** How far behind the trainer it is, along the way they walked, and how far to the side of that way. */
   back: number; lx: number; ly: number;
+  carry?: number; carryLift?: number;
 };
 type Someone = {
   id: string; name: string; /** Which drawing on walkers.png. */ face: number; x: number; y: number; fx: number; fy: number; t: number; pace: number; dir: Dir; foot: number;
@@ -121,11 +124,16 @@ const spring = (t: number) => { const q = clamp(t, 0, 1) - 1; return 1 + 2.9 * q
 const POP_IN = 300, POP_OUT = 220, NAME_FADE = 220, COME = 420; // milliseconds
 
 /** Runs the town on a canvas. Without a visitor it is a quiet view that drifts from place to place. */
+// Only the open sea is navigable by the visitor. Rivers and ponds remain closed.
+const surfTile = (x: number, y: number) => y >= 40 && x >= 3 && x < W - 3 && inWater(x, y);
+
 export function openTown(canvas: HTMLCanvasElement, art: Art, hooks: Hooks, visitor?: { name: string; face: number; save: Save; truck: boolean }) {
   const g = canvas.getContext("2d")!, dark = document.createElement("canvas"), d = dark.getContext("2d")!;
-  let { day: today, snowmen } = hooks.look(), worn = outfit(art, today, snowmen); const life = openLife(art), shore = openShore(), lens = openLens(art), marker = openMarker();
+  let cachedLook = hooks.look(), lookAt = 0;
+  const currentLook = () => { const now = performance.now(); if (now - lookAt > 1000) { cachedLook = hooks.look(); lookAt = now; } return cachedLook; };
+  let { day: today, snowmen } = cachedLook, worn = outfit(art, today, snowmen); const life = openLife(art), shore = openShore(), lens = openLens(art), marker = openMarker();
   const save: Save = visitor ? { ...visitor.save, team: [...visitor.save.team] } : { ...NEW, team: [] };
-  if (blocked(save.x, save.y)) { save.x = NEW.x; save.y = NEW.y; }
+  if (blocked(save.x, save.y) && !(canSurf(save.team) && surfTile(save.x, save.y))) { save.x = NEW.x; save.y = NEW.y; }
   const me = visitor ? born("me", visitor.name, visitor.face, save.x, save.y) : null;
   if (me) {
     me.team = save.team;
@@ -207,7 +215,7 @@ export function openTown(canvas: HTMLCanvasElement, art: Art, hooks: Hooks, visi
   const wind = (x: number, y: number, now: number) => { const k = Math.sin(now / 620 - x * 0.62 - y * 0.35) + Math.sin(now / 1900 + x * 0.2) * 0.5; return k > 0.55 ? 2 : k < -0.55 ? 0 : 1; };
 
   const place = (s: Someone) => ({ x: (s.fx + (s.x - s.fx) * s.t) * TILE, y: (s.fy + (s.y - s.fy) * s.t) * TILE });
-  const taken = (x: number, y: number) => blocked(x, y) || locals.some((l) => (l.x === x && l.y === y) || (l.t < 1 && l.fx === x && l.fy === y));
+  const taken = (x: number, y: number) => (blocked(x, y) && !(canSurf(save.team) && surfTile(x, y))) || locals.some((l) => (l.x === x && l.y === y) || (l.t < 1 && l.fx === x && l.fy === y));
 
   /** Base following world position (center of feet) for slot `i` of someone's party. */
   const baseMatePos = (s: Someone, slot: number): { x: number; y: number } | null => {
@@ -397,25 +405,33 @@ export function openTown(canvas: HTMLCanvasElement, art: Art, hooks: Hooks, visi
   const search = (now: number) => {
     if (!me || save.balls < 1 || save.team.length >= TEAM) return;
     const onShore = inShore(me.x, me.y);
+    const surfing = surfTile(me.x, me.y);
     const onGrass = inTall(me.x, me.y);
-    if (!onShore && !onGrass) return;
-    save.luck++;
+    const openGround = !onShore && !onGrass && !surfing;
+    // Groudon can appear on any walkable ground once luck is full.
+    if (openGround && save.luck < LUCKY) return;
+    if (!openGround) save.luck++;
     // Shore cove is smaller than all grass patches combined, so give shore searches a friendly encounter rate
-    const rate = save.first ? FIRST : onShore ? FIND * 1.6 : FIND;
+    const rate = openGround ? FIND * 0.01 : save.first ? FIRST : (onShore || surfing) ? FIND * 1.6 : FIND;
     if (Math.random() >= rate) return;
     const dirs = [me.dir, ...([0, 2, 1, 3] as Dir[])].map((k) => STEP[k]);
     // On the water shore, prefer spawning the Water Pokémon on an adjacent deep-water or shore tile!
-    const spots = onShore
+    const spots = (onShore || surfing)
       ? [...dirs.filter(([dx, dy]) => inWater(me.x + dx, me.y + dy) && !locals.some((l) => l.x === me.x + dx && l.y === me.y + dy)), ...dirs.filter(([dx, dy]) => !taken(me.x + dx, me.y + dy))]
       : dirs.filter(([dx, dy]) => !taken(me.x + dx, me.y + dy));
     const [dx, dy] = spots[0] ?? [0, 0];
-    const monster = draw(luckOf(save.luck), Math.random, onShore ? "water" : "land");
+    const monster = openGround ? monsters.findIndex((m) => m.dex === 383) : encounter(save.team, save.luck, me.x, me.y, surfing ? "surf" : onShore ? "shore" : "land");
+    if (monsters[monster].rarity === 3) {
+      const dex = monsters[monster].dex;
+      save.sightings = { ...save.sightings, [dex]: (save.sightings?.[dex] ?? 0) + 1 };
+      store();
+    }
     void loadEmeraldAnim(monsters[monster].dex);
-    wild = { phase: "shock", at: now, monster, x: me.x + dx, y: me.y + dy, dir: towards(me.x + dx, me.y + dy, me.x, me.y), water: onShore, win: false, shakes: 0, told: 0 };
+    wild = { phase: "shock", at: now, monster, x: me.x + dx, y: me.y + dy, dir: towards(me.x + dx, me.y + dy, me.x, me.y), water: onShore || surfing, win: false, shakes: 0, told: 0 };
     save.first = false; me.alert = now; goal = null; me.queue = []; me.dir = towards(me.x, me.y, wild.x, wild.y);
     if (me.dir === 1 || me.dir === 2) me.lookX = me.dir;
     social = null;
-    if (onShore) ripples.push({ x: wild.x * TILE + 8, y: wild.y * TILE + 11, at: now, splash: true });
+    if (onShore || surfing) ripples.push({ x: wild.x * TILE + 8, y: wild.y * TILE + 11, at: now, splash: true });
     else puffs.push({ x: wild.x, y: wild.y, at: now, seed: 7 });
   };
   const phase = (p: Wild["phase"], now: number) => { if (wild) { wild.phase = p; wild.at = now; } };
@@ -557,49 +573,7 @@ export function openTown(canvas: HTMLCanvasElement, art: Art, hooks: Hooks, visi
     const next = s.queue.shift();
     if (next) step(s, next[0], next[1], [225, 180, 130][s.queue.length] ?? 90, now); // whoever is behind catches up
   };
-  /** Computes live undamped aerial swirl/glide offset so Rayquaza's swirling coils & Wingull's glides never get damped flat! */
-  /** Where a flyer drifts around its place. The full loops below are drawn at a fraction of their size, so they glide instead of whirling. */
-  const airOffset = (...a: Parameters<typeof airLoop>) => { const o = airLoop(...a), k = a[0].gait === "serpent_fly" ? 0.26 : 0.42; return { ox: o.ox * k, oy: o.oy * k, vx: o.vx * k * 0.5, vy: o.vy * k * 0.5 }; };
-  const airLoop = (mon: (typeof monsters)[number], st: MateState, hx: number, hy: number, rx: number, ry: number, trainerMoving: boolean) => {
-    if (mon.gait === "serpent_fly") {
-      if (trainerMoving) {
-        const sway = Math.sin(st.phase) * 20;
-        return {
-          ox: rx * sway - hx * Math.cos(st.phase) * 6,
-          oy: ry * sway * 0.65 + Math.sin(st.phase * 2) * 7,
-          vx: rx * Math.cos(st.phase) * 2.4,
-          vy: Math.cos(st.phase * 2) * 2.2,
-        };
-      }
-      return {
-        ox: Math.cos(st.phase) * 26,
-        oy: Math.sin(st.phase * 2) * 9.5,
-        vx: -Math.sin(st.phase) * 2.6,
-        vy: Math.cos(st.phase * 2) * 2.0,
-      };
-    }
-    if (mon.gait === "soar_glide") {
-      const wideX = mon.dex === 278 ? 18 : mon.dex === 380 ? 16 : 11;
-      const wideY = mon.dex === 278 ? 6.5 : mon.dex === 380 ? 5.5 : 4.5;
-      return {
-        ox: Math.cos(st.phase) * wideX,
-        oy: Math.sin(st.phase) * wideY,
-        vx: -Math.sin(st.phase) * 1.4,
-        vy: Math.cos(st.phase) * 0.9,
-      };
-    }
-    if (mon.gait === "dart_flap") {
-      const dartX = mon.dex === 330 ? Math.sin(st.phase * 1.5) * 9 : mon.dex === 276 ? Math.sin(st.phase) * 7 : Math.cos(st.phase) * 7;
-      const dartY = Math.sin(st.phase * 2) * (mon.dex === 373 ? 4.5 : 3.0);
-      return { ox: dartX, oy: dartY, vx: Math.cos(st.phase) * 0.9, vy: Math.cos(st.phase * 2) * 0.7 };
-    }
-    return {
-      ox: mon.dex === 385 ? Math.sin(st.phase) * 6 : Math.sin(st.phase) * 2,
-      oy: mon.dex === 385 ? Math.cos(st.phase * 1.3) * 3 : 0,
-      vx: 0,
-      vy: 0,
-    };
-  };
+  const airOffset = (..._args: unknown[]) => ({ ox: 0, oy: 0, vx: 0, vy: 0 });
 
   /**
    * Everyone on the ground follows the way their trainer walked, two by two, like in the games: no shortcuts through walls,
@@ -674,7 +648,23 @@ export function openTown(canvas: HTMLCanvasElement, art: Art, hooks: Hooks, visi
       const mon = monsters[m];
       const st = s.mates[i];
       if (!mon || !st) return;
-      if (s === me && social && (social.a === i || social.b === i)) {
+      const carrierIndex = carrierFor(s.team, i);
+      const carrier = carrierIndex >= 0 ? s.mates[carrierIndex] : undefined;
+      const riding = !!carrier && inWater(s.x, s.y);
+      if (riding && carrier) {
+        const oldX = st.x, oldY = st.y;
+        const offset = (i % 2 ? 1 : -1) * 3;
+        const pull = 1 - Math.exp(-dt / 130);
+        st.x += (carrier.x + offset - st.x) * pull;
+        st.y += (carrier.y + 0.5 - st.y) * pull;
+        st.vx = (st.x - oldX) * invDt; st.vy = (st.y - oldY) * invDt;
+        st.carry = Math.min(1, (st.carry ?? 0) + dt / 300);
+        st.carryLift = overworldSize(monsters[s.team[carrierIndex]].height) * 0.58;
+        st.moving = 0; st.path = [];
+        return;
+      }
+      st.carry = Math.max(0, (st.carry ?? 0) - dt / 350);
+      if (s === me && social && (social.a === i || social.b === i) && !(st.carry ?? 0)) {
         const sp = socialPos(social, social.a === i, now);
         st.vx = (sp.x - st.x) * invDt;
         st.vy = (sp.y - st.y) * invDt;
@@ -689,7 +679,7 @@ export function openTown(canvas: HTMLCanvasElement, art: Art, hooks: Hooks, visi
       const ox = st.x, oy = st.y;
 
       if (tgt.flies) {
-        const pull = 1 - Math.exp(-dt / tgt.airLag);
+        const pull = s === me ? 1 : 1 - Math.exp(-dt / tgt.airLag);
         st.x += dx * pull;
         st.y += dy * pull;
         st.vx = (st.x - ox) * invDt;
@@ -767,7 +757,7 @@ export function openTown(canvas: HTMLCanvasElement, art: Art, hooks: Hooks, visi
   const wade = (x: number, y: number, tall: number, now: number, body: () => void) => {
     const deep = snap(sinks(x, y, tall)); if (deep < 0.5) { body(); return; }
     const line = snap(y - 1), wide = Math.max(5, tall * 0.3);
-    for (const under of [true, false]) { g.save(); g.beginPath(); g.rect(x - 60, under ? line : line - 140, 120, 140); g.clip(); g.translate(0, deep); if (under) g.globalAlpha *= 0.2; body(); g.restore(); }
+    for (const under of [true, false]) { g.save(); g.beginPath(); g.rect(x - 60, under ? line : line - 140, 120, 140); g.clip(); g.translate(0, deep); if (under) g.globalAlpha *= 0.45; body(); g.restore(); }
     const breath = Math.sin(now / 330 + x * 0.2) * 1.2; g.fillStyle = "rgb(240 240 243 / .85)"; g.fillRect(snap(x - wide - breath), line, snap(wide * 2 + breath * 2), 1); g.fillStyle = "rgb(240 240 243 / .4)"; g.fillRect(snap(x - wide - 3 - breath), line + 1, 4, 1); g.fillRect(snap(x + wide - 1 + breath), line + 1, 4, 1);
   };
   /** How high a cat is above the ground: on a bench, or jumping on or off it. */
@@ -782,6 +772,25 @@ export function openTown(canvas: HTMLCanvasElement, art: Art, hooks: Hooks, visi
     pussycat(g, art, s.cat!, row, column, x, y);
     if (row === ROW.sleep && column < 2) { const q = (now % 3800) / 3800; if (q < 0.62) { const zx = Math.round(x + 15 + Math.sin(q * 9) * 2), zy = Math.round(y - 1 - q * 15); g.globalAlpha = 1 - q / 0.62; g.fillStyle = "#ececef"; for (const [i, j, w] of [[0, 0, 3], [2, 1, 1], [1, 2, 1], [0, 3, 3]]) g.fillRect(zx + i, zy + j, w, 1); g.globalAlpha = 1; } }
   };
+  let surfOn = false, surfAt = -1e9;
+  /** A small pointed board, with a stripe and a moving wake. */
+  const board = (x: number, y: number, dir: number, now: number, alpha: number) => {
+    const vertical = dir === 0 || dir === 3;
+    g.save(); g.globalAlpha *= alpha;
+    for (let v = -9; v <= 9; v++) {
+      const half = Math.max(0, Math.round(4 * Math.sin((v + 10) / 20 * Math.PI)));
+      for (let u = -half; u <= half; u++) {
+        const edge = Math.abs(u) === half || Math.abs(v) === 9;
+        g.fillStyle = edge ? "#303747" : u === 0 ? "#dedee5" : u < 0 ? "#a9afbc" : "#747d90";
+        g.fillRect(Math.round(x + (vertical ? u : v)), Math.round(y + (vertical ? v * 0.55 : u * 0.65)), 1, 1);
+      }
+    }
+    g.fillStyle = "rgb(222 231 242 / .7)";
+    const wake = Math.floor(now / 110) % 3;
+    if (vertical) { g.fillRect(x - 6 - wake, y + 3, 2, 1); g.fillRect(x + 5 + wake, y + 3, 2, 1); }
+    else { g.fillRect(x - 7, y - 4 - wake, 3, 1); g.fillRect(x - 7, y + 4 + wake, 3, 1); }
+    g.restore();
+  };
   const stand = (s: Someone, now: number, seen = 1) => {
     if (s.cat !== undefined) { curl(s as Local, now); return; }
     const p = place(s), q = (now - s.act) / ACT, acting = q >= 0 && q < 1, a = doing(s), shock = now - s.alert;
@@ -790,9 +799,26 @@ export function openTown(canvas: HTMLCanvasElement, art: Art, hooks: Hooks, visi
     const o = acting && s.t === 1 && a
       ? pose(a.motion, q, s.dir)
       : { x: 0, y: sprintBob, dir: s.dir, alpha: 1, tall: 1, frame: s.t < 0.62 ? (s.foot ? 0 : 2) : 1 };
-    const x = snap(p.x + o.x), y = snap(p.y - 2 + o.y + hop);
-    if (seen === 1 && !sinks(p.x + 8, p.y + 15, 24)) shadow(g, x + 8, snap(p.y) + 12, s.id === "post" && (o.dir === 1 || o.dir === 2) ? 21 : 13);
-    wade(p.x + 8, p.y + 15, 24, now, () => { g.globalAlpha *= o.alpha * seen; person(g, art, s.face, o.dir, o.frame, x, y, o.tall); }); g.globalAlpha = 1;
+    const surfing = s === me && surfTile(s.x, s.y);
+    const inShallows = sinks(p.x + 8, p.y + 15, 24) > 0;
+    // A slow, small drift while resting in water. Walking and poses keep their own motion.
+    const drifting = (surfing || inShallows) && s.t === 1 && !acting && shock >= 260;
+    const wave = now / 740 + s.face * 0.7;
+    const swayX = drifting ? Math.sin(wave) * 0.7 : 0;
+    const swayY = drifting ? Math.sin(wave * 2) * 0.35 : 0;
+    const x = snap(p.x + o.x + swayX), y = snap(p.y - 2 + o.y + hop + swayY);
+    if (s === me && surfing !== surfOn) { surfOn = surfing; surfAt = now; }
+    const surfQ = clamp((now - surfAt) / 550, 0, 1);
+    if (seen === 1 && !surfing && !sinks(p.x + 8, p.y + 15, 24)) shadow(g, x + 8, snap(p.y) + 12, s.id === "post" && (o.dir === 1 || o.dir === 2) ? 21 : 13);
+    if (s === me && (surfing || surfQ < 1)) {
+      const water = save.team.find((i) => isWaterMon(monsters[i]));
+      const boardAlpha = surfing ? surfQ : 1 - surfQ;
+      // The trainer's feet and the board share the same ground anchor.
+      if (water !== undefined && boardAlpha > 0) board(snap(p.x + swayX) + 8, snap(p.y + swayY) + 11, o.dir, now, boardAlpha);
+      g.globalAlpha *= o.alpha * seen;
+      const leap = Math.sin(surfQ * Math.PI) * 10;
+      person(g, art, s.face, o.dir, o.frame, x, y - boardAlpha - leap, o.tall);
+    } else wade(p.x + 8, p.y + 15, 24, now, () => { g.globalAlpha *= o.alpha * seen; person(g, art, s.face, o.dir, o.frame, x, y, o.tall); }); g.globalAlpha = 1;
     if (inTall(s.x, s.y) || (s.t < 0.5 && inTall(s.fx, s.fy))) grass(g, art, Math.round(p.x / TILE), Math.round(p.y / TILE), s.t < 1 ? (s.foot ? 0 : 2) : 1, true);
   };
   type Item = { y: number; draw: () => void };
@@ -1066,10 +1092,36 @@ export function openTown(canvas: HTMLCanvasElement, art: Art, hooks: Hooks, visi
       if (isCheered) { hop += Math.abs(Math.sin(cheerQ * Math.PI * 2)) * 3; tilt = 0; }
       else if (acting) { hop += Math.abs(Math.sin(joy * Math.PI * 3)) * 2; }
 
-      const x = st.x + offX, y = st.y + offY;
+      const x = st.x + offX, y = st.y + offY, carried = st.carry ?? 0;
+      const lift = (st.carryLift ?? 0) * carried;
+      const carrierIndex = carried > 0 ? carrierFor(s.team, i) : -1;
+      const carrier = carrierIndex >= 0 ? s.mates[carrierIndex] : undefined;
+      const surface = isWaterMon(mon) && inWater(Math.floor(st.x / TILE), Math.floor((st.y - 4) / TILE))
+        ? surfaceAnchor(st.x, st.y, now, i) : null;
+      const ride = carrier ? surfaceAnchor(carrier.x, carrier.y, now, carrierIndex) : null;
       list.push({
-        y: y - 1,
+        y: ride ? carrier!.y + 1 : surface ? st.y - 1 : y - 1,
         draw: () => {
+          if (ride && carried > 0) {
+            const rx = x + (ride.x - x) * carried, ry = y + (ride.y - y) * carried;
+            beast(g, art, m, dir, animFrame, snap(rx), snap(ry - lift), 1, false, stretchY, tilt, stretchX, deform);
+            return;
+          }
+          if (surface) {
+            waterRipple(g, snap(surface.x), snap(surface.y), ((now + i * 260) % 1300) / 1300, false);
+            const swimFrame = PING_PONG[Math.floor(now / 260 + i) % 4];
+            const line = snap(surface.y), bodyY = snap(surface.y + 3);
+            for (const underwater of [false, true]) {
+              g.save();
+              g.beginPath();
+              g.rect(surface.x - 50, underwater ? line : line - 80, 100, 80);
+              g.clip();
+              if (underwater) g.globalAlpha *= 0.45;
+              beast(g, art, m, dir, swimFrame, snap(surface.x), bodyY, 1, false, stretchY, tilt, stretchX);
+              g.restore();
+            }
+            return;
+          }
           if (!sinks(x, y, sz)) shadow(g, snap(x), snap(y) - 2, Math.max(7, Math.round(shadeW - hop * 0.45)));
           if (mon.gait === "ghost_float") {
             levitateRing(g, snap(x), snap(y - 2), ((now + i * 310) % 900) / 900, Math.max(5, Math.round(sz * 0.28)));
@@ -1316,7 +1368,7 @@ export function openTown(canvas: HTMLCanvasElement, art: Art, hooks: Hooks, visi
   };
   const words = (text: string, x: number, y: number, box: boolean, pop = { size: 1, solid: 1 }) => {
     const px = Math.max(1, Math.round(scale / 2)), dpr = canvas.width / Math.max(1, canvas.clientWidth), size = Math.round((box ? 13 : 11) * dpr);
-    g.font = `${size}px ${hooks.look().font}`; g.textAlign = "center"; g.textBaseline = "middle";
+    g.font = `${size}px ${currentLook().font}`; g.textAlign = "center"; g.textBaseline = "middle";
     if (!box) { g.lineWidth = 3 * dpr; g.lineJoin = "round"; g.strokeStyle = "rgb(12 12 15 / .8)"; g.strokeText(text, x, y); g.fillStyle = "#f1f1f3"; g.fillText(text, x, y); return; }
     const lines: string[] = []; let row = "";
     const most = 170 * dpr, wide = (t: string) => g.measureText(t).width;
@@ -1338,12 +1390,22 @@ export function openTown(canvas: HTMLCanvasElement, art: Art, hooks: Hooks, visi
   };
 
   const load: [string, number, number][] = [["carton0", 4, 8], ["carton1", 22, 6], ["tarp", 43, 3], ["carton2", 104, 7], ["carton1", 4, 25], ["carton2", 4, 42], ["carton0", 22, 48], ["carton1", 4, 59], ["carton0", 88, 76], ["carton2", 4, 76], ["carton1", 23, 77], ["carton2", 42, 80]];
-  const cab = { z: 0, x: 0, y: 0 }; let under = 0; // the truck's size and place on the picture
+  const cab = { z: 0, x: 0, y: 0 }; let under = 0, truckWidth = 0; // the truck's size and place on the picture
   const truck = (now: number) => {
     const t = now - sceneAt, out = leaving ? now - leaving : 0, bump = !out && (Math.sin(now / 97) > 0.82 || Math.sin(now / 61) > 0.93) ? 1 : 0, dt = Math.min(80, now - (drawn || now)); drawn = now;
-    // it sits in the middle of what the form leaves free, and glides there when the keyboard opens
-    const free = Math.max(canvas.height * 0.3, canvas.height - (under || canvas.clientHeight * 0.42) * sharp), big = Math.max(1, Math.min(Math.floor(canvas.width / 146), Math.floor((free * 0.88) / 118)));
-    const to = { z: big, x: Math.round(canvas.width / 2 - 64 * big), y: Math.round(Math.max(6 * big, free / 2 - 51 * big)) };
+    // On a phone, keep the truck near the top while the form and keyboard
+    // occupy the space below it. Larger screens have room for a bigger scene.
+    const typing = Boolean(canvas.closest("dialog[data-keyboard]"));
+    const free = Math.max(canvas.height * 0.3, canvas.height - (under || canvas.clientHeight * 0.42) * sharp);
+    const fill = canvas.clientWidth >= 500 ? 1.02 : 0.88;
+    const big = Math.max(1, Math.min(Math.floor(canvas.width / 146), Math.floor((free * fill) / 118)));
+    const width = Math.round(138 * big / sharp);
+    if (width !== truckWidth) {
+      truckWidth = width;
+      canvas.parentElement?.style.setProperty("--truck-width", `${width}px`);
+    }
+    const top = typing && cab.z ? Math.min(cab.y, free - 108 * big) : free / 2 - 51 * big;
+    const to = { z: big, x: Math.round(canvas.width / 2 - 64 * big), y: Math.round(Math.max(6 * big, top)) };
     if (!cab.z || calm) Object.assign(cab, calm ? to : { z: big * 0.9, x: canvas.width / 2 - 57.6 * big, y: to.y + 9 * big });
     const near = Math.abs(to.z - cab.z) < 0.004 && Math.abs(to.y - cab.y) < 0.5, k = near ? 1 : 1 - Math.exp(-dt / 120); cab.z += (to.z - cab.z) * k; cab.x += (to.x - cab.x) * k; cab.y += (to.y - cab.y) * k;
     const z = cab.z, L = 0, T = 0, open = clamp((out - 250) / 700, 0, 1), room = [cab.x - 5 * z, cab.y + (bump - 5) * z, 138 * z, 112 * z] as const;
@@ -1365,7 +1427,7 @@ export function openTown(canvas: HTMLCanvasElement, art: Art, hooks: Hooks, visi
     if (!roomEdge || (near && roomEdge.width !== 138 * big)) roomEdge = melt(138 * big, 112 * big, 26 * sharp, 16 * sharp);
     g.globalCompositeOperation = "destination-out"; g.drawImage(roomEdge, ...room); g.globalCompositeOperation = "source-over";
     if (me?.name && !out) words(me.name, cab.x + (x + 8) * z, cab.y + (y - 14) * z, false);
-    const paper = hooks.look().bg;
+    const paper = currentLook().bg;
     if (t < 650) { g.globalAlpha = 1 - smooth(t / 650); g.fillStyle = paper; g.fillRect(0, 0, canvas.width, canvas.height); }
     if (out > 1650) { g.globalAlpha = smooth((out - 1650) / 600); g.fillStyle = paper; g.fillRect(0, 0, canvas.width, canvas.height); }
     g.globalAlpha = 1;
@@ -1375,7 +1437,7 @@ export function openTown(canvas: HTMLCanvasElement, art: Art, hooks: Hooks, visi
   const BEYOND = 44; // how far the camera may look past the borders of the map, so whoever stands there is not in the fade
   const tour: Spot[] = [[29, 25], [38, 31], [47, 34], [37, 38], [22, 38], [17, 32], [11, 24], [19, 20], [28, 8], [45, 11], [36, 19]];
   const draw_ = (now: number) => {
-    const look = hooks.look(); g.imageSmoothingEnabled = false;
+    const look = currentLook(); g.imageSmoothingEnabled = false;
     if (scene === "truck") return truck(now);
     let fx: number, fy: number;
     if (me) { const p = place(me); fx = p.x + 8; fy = p.y + 2 + dip; }
@@ -1390,6 +1452,15 @@ export function openTown(canvas: HTMLCanvasElement, art: Art, hooks: Hooks, visi
       today = look.day; snowmen = look.snowmen; worn = outfit(art, today, snowmen); glow = null;
     }
     g.drawImage(worn.ground, sx, sy, sw, sh, sx, sy, sw, sh); shore.draw(g, now, { x: camX, y: camY, w: vw, h: vh }); life.under(g, { x: camX, y: camY, w: vw, h: vh });
+    const caveX = (CAVE[0] + 1) * TILE, caveY = hill(caveX) - 12;
+    if (sees(caveX - 8, caveY, 16, 4) && (!me || (me.t === 1 && held === null && !goal))) {
+      const blink = now % 5600;
+      if (blink > 1100 && blink < 4200 || blink > 4380 && blink < 5200) {
+        g.fillStyle = "#b6a9a0";
+        g.fillRect(caveX - 6, caveY, 3, 2); g.fillRect(caveX + 3, caveY, 3, 2);
+        g.fillStyle = "#6c5550"; g.fillRect(caveX - 4, caveY + 1, 1, 1); g.fillRect(caveX + 3, caveY + 1, 1, 1);
+      }
+    }
     for (let y = Math.floor(camY / TILE); y <= (camY + vh) / TILE; y++) for (let x = Math.floor(camX / TILE); x <= (camX + vw) / TILE; x++) {
       if (inTall(x, y)) grass(g, art, x, y, wind(x, y, now));
       else if (inShore(x, y) && Math.sin(now / 850 + x * 1.3 + y * 2.1) > 0.65) {
@@ -1512,6 +1583,7 @@ export function openTown(canvas: HTMLCanvasElement, art: Art, hooks: Hooks, visi
   const tick = (now: number) => {
     if (stopped) return;
     frame = requestAnimationFrame(tick);
+    if (document.hidden) { last = now; return; }
     if (!visitor && now - last < 32) return;
     const dt = Math.min(80, now - (last || now)); last = now;
     if (scene === "town") {
@@ -1584,12 +1656,17 @@ export function openTown(canvas: HTMLCanvasElement, art: Art, hooks: Hooks, visi
     become(name: string, face: number) { if (me) { if (me.face !== face) changed = performance.now(); me.name = name; me.face = face; } },
     throwBall() {
       if (!wild || wild.phase !== "choose" || save.balls < 1) return;
-      save.balls--; wild.win = Math.random() < CATCH[monsters[wild.monster].rarity]; wild.shakes = wild.win ? 3 : Math.floor(Math.random() * 3);
+      save.balls--; wild.win = Math.random() < captureOdds(wild.monster, save.sightings); wild.shakes = wild.win ? 3 : Math.floor(Math.random() * 3);
       phase("throw", performance.now());
       store(); hooks.meet?.({ monster: wild.monster, phase: "throw", shakes: 0 });
     },
     leave() { if (wild?.phase === "choose") { sendOff(wild.monster, { x: wild.x * TILE + 8, y: wild.y * TILE + 14 }, me); wild = null; hooks.meet?.(null); idleSince = performance.now(); store(); } },
-    letGo(i: number) { if (!me || wild) return; if (me.mates[i]) sendOff(save.team[i], me.mates[i], me); save.team.splice(i, 1); me.mates.splice(i, 1); social = null; store(); },
+    letGo(i: number) {
+      if (!me || wild) return false;
+      if (surfTile(me.x, me.y) && !canSurf(save.team.filter((_, slot) => slot !== i))) return false;
+      if (me.mates[i]) sendOff(save.team[i], me.mates[i], me);
+      save.team.splice(i, 1); me.mates.splice(i, 1); social = null; store(); return true;
+    },
     hear(players: Player[]) {
       const here = new Set(players.map((p) => p.id)), now = performance.now();
       for (const [id, s] of others) if (!here.has(id) && !s.left) { s.left = now; s.team.forEach((m, i) => { if (s.mates[i]) sendOff(m, s.mates[i], s); }); s.team = []; s.mates = []; }

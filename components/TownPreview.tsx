@@ -28,7 +28,7 @@ export function TownPreview() {
   }, [chatOpen]);
   return (
     <button type="button" data-tour="town" onClick={() => setChatOpen("play")} className="group block w-full text-left">
-      <span className="block h-[210px] sm:h-[250px]"><canvas ref={canvas} aria-hidden className="size-full [image-rendering:pixelated]" /></span>
+      <span className="block h-[210px] sm:h-[250px]"><canvas ref={canvas} aria-hidden className={`size-full [image-rendering:pixelated] ${chatOpen ? "invisible" : ""}`} /></span>
       <span className="mt-4 flex items-center justify-between gap-4">
         <span className="text-soft">A small town for everyone on this site. Walk around, say hello, and look for Pokémon in the tall grass.</span>
         <span className="pixel shrink-0 rounded-full bg-ink px-5 py-2.5 text-[14px] text-bg transition-opacity group-hover:opacity-85">enter</span>

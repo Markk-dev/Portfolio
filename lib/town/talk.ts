@@ -38,8 +38,8 @@ export function partnerLine(m: Monster, mood = 0): string {
 
 export const talks: Record<string, (g: Guest) => Talk> = {
   town: () => ({ who: "Town sign", pages: ["MY TOWN. Population: five locals, one developer, two cats, whoever is out for a walk, and you.", "Please keep your Pokémon off the flowers."] }),
-  shore: () => ({ who: "Beach", pages: ["MY TOWN BEACH. Walk through the waves to meet Water Pokémon.", "Land and flying Pokémon stay in the tall grass."] }),
-  north: (g) => ({ who: "Cave", pages: turn(g, ["The cave is still in development. Estimated arrival: soon."], ["Still dark in there. Mark says it works on his machine."]) }),
+  shore: () => ({ who: "Beach", pages: ["MY TOWN BEACH. Walk through the waves to meet Water Pokémon.", "Two Water Pokémon unlock Surf. Kyogre may appear offshore when your luck is full."] }),
+  north: (g) => ({ who: "Cave", pages: turn(g, ["It’s too dark in there. Going farther would be dangerous."], ["Something blinks back from the darkness. Better stay outside."]) }),
   lookout: () => ({ who: "Lookout", pages: ["MY TOWN LOOKOUT. The whole town is down there, and the sea behind it.", "On a clear day you can see the whole beach."] }),
   truck: (g) => ({ who: "Moving truck", pages: turn(g, ["It smells like cardboard and a new Hoenn adventure."], ["One box says: KEYBOARDS. DO NOT SHAKE. You can hear them clicking."]) }),
   home: (g) => ({ who: "Mark's house", pages: turn(g, ["You hear typing inside. It stops. Then it gets faster."], ["The lights are still on. They are always on."]), link: { href: "/experience", label: "experience" } }),
@@ -61,7 +61,7 @@ export const talks: Record<string, (g: Guest) => Talk> = {
     who: "Lia", look: local("girl"),
     pages: g.balls === 0
       ? [`Zero Pokéballs left? Don't worry — I brought spares! Take ${BALLS} fresh Pokéballs!`, "Now get back out there and catch something rare!"]
-      : turn(g, [`I counted. You have ${g.balls} ${g.balls === 1 ? "Pokéball" : "Pokéballs"} left. Make ${g.balls === 1 ? "it" : "them"} count!`], ["The rare ones hide well, but they stay in the ball more easily. Funny, right?"], ["Somebody keeps dropping Pokéballs beside the tall grass. Look for something that glints. There are new ones every day."], ["I once saw Rayquaza glide over the tall grass. Nobody believes me."]),
+      : turn(g, [`I counted. You have ${g.balls} ${g.balls === 1 ? "Pokéball" : "Pokéballs"} left. Make ${g.balls === 1 ? "it" : "them"} count!`], ["The rare ones hide well, but they stay in the ball more easily. Funny, right?"], ["Somebody keeps dropping Pokéballs beside the tall grass. Look for something that glints. There are new ones every day."], ["With two Flying Pokémon and full luck, look for Rayquaza in the northwest grass.", "Jirachi favors the northeast grass. Bring three legendary Pokémon and full luck."]),
   }),
   post: (g) => ({ who: "Postman", look: local("post"), pages: turn(g, ["Two parcels, nine letters and one bug report.", "Nobody is ever happy about the bug report."], ["Mark answers every email. I should know, I carry them."]) }),
   picnic: (g) => ({ who: "Tess", look: local("picnic"), pages: turn(g, ["I came here for a picnic. A Wingull flew off with my sandwich."], ["Looking for Water Pokémon? Wade into the shallow shore south of the café!", "The longer you search grass or shore, the luckier you get."]) }),

@@ -2,6 +2,7 @@ import { calmly } from "../calm";
 import { EMERALD_ANIMS, type EmeraldAnim } from "./anims";
 import { monsters, overworldSize, type Bit, type Motion, type Path } from "./cast";
 import { GREY, clouds, floor } from "./ground";
+import { BUILDING_NAMES } from "./homes";
 import { TILE, flowers, lilies } from "./map";
 import { extend, places } from "./scenery";
 import { SHEET } from "./walkers";
@@ -17,7 +18,12 @@ export const at: Record<string, Box> = {
   note: [282, 202, 14, 13], dots: [296, 202, 14, 13], star: [0, 218, 14, 13], ball: [14, 218, 12, 12],
 };
 /** The windows of each building, measured from its top left. They stay bright at night. */
-export const panes: Record<string, Box[]> = { houseA: [[11, 59, 13, 11], [56, 59, 13, 11]], houseB: [[10, 58, 22, 13], [64, 62, 6, 10]], cafe: [[9, 55, 22, 15], [59, 55, 12, 15]], lab: [[9, 31, 18, 16], [54, 31, 17, 16]] };
+export const panes: Record<string, Box[]> = {
+  houseA: [[5, 64, 14, 13], [57, 64, 15, 13]],
+  houseB: [[28, 43, 20, 13], [5, 70, 13, 11], [56, 70, 14, 11]],
+  cafe: [[26, 55, 12, 12], [55, 55, 12, 12]],
+  lab: [[18, 42, 13, 11], [48, 42, 13, 11]],
+};
 
 const image = (src: string) => new Promise<HTMLImageElement>((ok, no) => { const i = new Image(); i.onload = () => ok(i); i.onerror = no; i.src = src; });
 const sheet = (w: number, h: number) => { const c = document.createElement("canvas"); c.width = w; c.height = h; return c; };
@@ -38,7 +44,7 @@ export type Art = {
 };
 
 /** Bump this whenever sprite sheets change so browsers immediately pull fresh PNGs. */
-export const DRAWN = 19;
+export const DRAWN = 21;
 let ready: Promise<Art> | null = null;
 const animCache = new Map<number, LoadedEmeraldAnim>();
 const animPending = new Map<number, Promise<LoadedEmeraldAnim | null>>();
@@ -46,7 +52,10 @@ const animPending = new Map<number, Promise<LoadedEmeraldAnim | null>>();
 /** Loads the town's sprite sheets once, shared across any mounted canvases. */
 export function loadArt(): Promise<Art> {
   ready ??= Promise.all(
-    ["tiles", "monsters", "followers", "pokeball", "walkers", "cats"].map((n) => image(`/town/${n}.png?v=${DRAWN}`))
+    [
+      ...["tiles", "monsters", "followers", "pokeball", "walkers", "cats"].map((n) => image(`/town/${n}.png?v=${DRAWN}`)),
+      ...BUILDING_NAMES.map((n) => image(`/town/buildings/${n}.png?v=${DRAWN}`)),
+    ]
   ).then((sheets) => calmly(draw(sheets)));
   ready.catch(() => { ready = null; });
   return ready;
@@ -95,8 +104,8 @@ export function onCard(src: HTMLCanvasElement) {
 }
 
 /** Everything the town draws for itself, in small steps. */
-function* draw([sheet, monsters, followers, pokeball, walkers, cats]: HTMLImageElement[]): Generator<void, Art> {
-  const tiles = yield* extend(sheet);
+function* draw([sheet, monsters, followers, pokeball, walkers, cats, ...buildings]: HTMLImageElement[]): Generator<void, Art> {
+  const tiles = yield* extend(sheet, buildings);
   Object.assign(at, places(sheet.height));
   const ground = yield* plant(tiles), shade = outline(followers);
   yield;

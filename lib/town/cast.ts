@@ -76,7 +76,7 @@ export type Gait =
 export type Monster = { dex: number; name: string; type: string; level: number; height: number; rarity: Rarity; flies: boolean; gait: Gait; about: string };
 
 /** Maps real Pokédex height (in meters) to crisp overworld sprite pixels (relative to the 20px chibi trainer). */
-export const overworldSize = (height: number): number => Math.round(Math.max(14, Math.min(39, 9.5 + Math.pow(Math.max(0.2, height), 0.46) * 12)));
+export const overworldSize = (height: number): number => Math.round(Math.max(19, Math.min(44, 13 + Math.pow(Math.max(0.2, height), 0.46) * 13)));
 
 const M = (rarity: Rarity, entries: [number, string, string, number, number, Gait, string][]): Monster[] =>
   entries.map(([dex, raw, type, level, height, gait, about]) => ({

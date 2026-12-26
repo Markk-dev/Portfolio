@@ -1,0 +1,46 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { LUCKY, monsters } from "../lib/town/cast.ts";
+import { canSurf, captureOdds, eligibleLegend, encounter, legendaryCatch } from "../lib/town/encounters.ts";
+import { inTall, inWater } from "../lib/town/map.ts";
+
+const mon = (dex: number) => monsters.findIndex((m) => m.dex === dex);
+const water = [mon(258), mon(270)], flying = [mon(276), mon(278)], legends = [mon(382), mon(383), mon(384)];
+
+test("legendary encounters require full luck and their own conditions", () => {
+  assert.equal(canSurf(water), true);
+  assert.equal(canSurf([water[0]]), false);
+  assert.equal(eligibleLegend(mon(382), water, LUCKY - 1, 50, 42, "surf"), false);
+  assert.equal(eligibleLegend(mon(382), water, LUCKY, 50, 42, "surf"), true);
+  assert.equal(eligibleLegend(mon(382), water, LUCKY, 45, 42, "surf"), false);
+  assert.equal(eligibleLegend(mon(382), [], LUCKY, 50, 42, "surf"), false);
+  assert.equal(eligibleLegend(mon(384), flying, LUCKY, 12, 11, "land"), true);
+  assert.equal(eligibleLegend(mon(384), [mon(292), mon(385)], LUCKY, 12, 11, "land"), false);
+  assert.equal(eligibleLegend(mon(384), flying, LUCKY, 40, 11, "land"), false);
+  assert.equal(eligibleLegend(mon(385), legends, LUCKY, 40, 11, "land"), true);
+  assert.equal(eligibleLegend(mon(385), legends.slice(0, 2), LUCKY, 40, 11, "land"), false);
+  assert.equal(eligibleLegend(mon(383), [], LUCKY, 20, 25, "land"), true);
+  assert.equal(eligibleLegend(mon(383), [], 0, 20, 25, "land"), false);
+});
+
+test("special areas contain searchable tiles", () => {
+  const any = (x0: number, x1: number, y0: number, y1: number, check: (x: number, y: number) => boolean) => {
+    for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) if (check(x, y)) return true;
+    return false;
+  };
+  assert.ok(any(10, 15, 9, 12, inTall));
+  assert.ok(any(39, 42, 10, 12, inTall));
+  assert.ok(any(48, 54, 41, 44, inWater));
+});
+
+test("legendary capture rises per species and never exceeds 35 percent", () => {
+  assert.deepEqual([1, 2, 3, 4, 20].map(legendaryCatch), [0.1, 0.2, 0.30000000000000004, 0.35, 0.35]);
+  assert.equal(captureOdds(mon(382), { 382: 2 }), 0.2);
+  assert.equal(captureOdds(mon(383), { 382: 4 }), 0.1);
+});
+
+test("ordinary encounters never yield a legendary", () => {
+  let seed = 42;
+  const random = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+  for (let i = 0; i < 10000; i++) assert.notEqual(monsters[encounter([], LUCKY - 1, 20, 25, "land", random)].rarity, 3);
+});

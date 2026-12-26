@@ -23,9 +23,9 @@ export const tide = (x: number, now: number) => { const [n, s] = beat(x, now); r
  * "tall" is their height, because the same water covers less of a big Pokémon.
  */
 export function sinks(x: number, y: number, tall: number): number {
-  if (!inWater(Math.floor(x / TILE), Math.floor((y - 5) / TILE))) return 0;
+  if (!inWater(Math.floor(x / TILE), Math.floor((y - 5) / TILE)) && !inWater(Math.floor(x / TILE), Math.floor(y / TILE))) return 0;
   const out = Math.max(y - coast(x), Math.abs(x - MOUTH) < 66 && y > 37 * TILE ? 12 : 0), deep = Math.max(0, Math.min(14, (out + 3) * 0.42));
-  return Math.min(tall * 0.5, deep * (0.62 + tall / 80));
+  return Math.min(tall * 0.5, Math.max(4, deep * (0.62 + tall / 80)));
 }
 
 export function openShore() {

@@ -1,4 +1,4 @@
-import { CAVE, H, HALF, RIVER, SQUARE, TIERS, TILE, W, bend, brow, coast, dune, ground, hill, paths, tier, toe } from "./map";
+import { CAVE, H, HALF, RIVER, SQUARE, TIERS, TILE, W, bend, brow, coast, dune, ground, hill, paths, things, tier, toe } from "./map";
 
 /** The five soft greys everything in the town is drawn with, from dark to light. */
 export const GREY = ["#2b2b30", "#5c5c63", "#8c8c93", "#b6b6bc", "#dbdbdf"] as const;
@@ -141,6 +141,21 @@ export function* floor(): Generator<void, HTMLCanvasElement> {
   }
   const dots = new Uint32Array(px.data.buffer), shades = LEVEL.map((n) => ((255 << 24) | ((n + 5) << 16) | (n << 8) | n) >>> 0);
   for (let i = 0; i < tone.length; i++) dots[i] = shades[tone[i]];
+  // Dark, shallow shelves around the sea rocks, retaining the water's pixel texture.
+  for (const rock of things.filter((t) => t.art === "searock")) {
+    const cx = (rock.x + rock.w / 2) * TILE, cy = (rock.y + rock.h) * TILE - 5;
+    for (let y = Math.max(0, cy - 15); y < Math.min(h, cy + 13); y++) {
+      for (let x = Math.max(0, cx - 22); x < Math.min(w, cx + 22); x++) {
+        const i = y * w + x;
+        if (kind[i] !== DEEP && kind[i] !== SHALLOW) continue;
+        const distance = Math.pow(Math.abs((x - cx) / 22), 4) + Math.pow(Math.abs((y - cy) / 14), 4);
+        if (distance >= 1) continue;
+        const strength = Math.min(1, (1 - distance) * 4);
+        const n = Math.max(0, Math.round(LEVEL[tone[i]] - 24 * strength));
+        dots[i] = ((255 << 24) | ((n + 2) << 16) | (n << 8) | n) >>> 0;
+      }
+    }
+  }
   yield;
   g.putImageData(px, 0, 0);
   yield;

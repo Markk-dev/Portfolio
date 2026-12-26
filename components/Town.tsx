@@ -6,7 +6,8 @@ import type { Message } from "@/lib/chat/store";
 import { NAME_MAX, offered } from "@/lib/chat/sizes";
 import { hurryUp } from "@/lib/calm";
 import { loadTown } from "@/lib/town/dress";
-import { BALLS, CATCH, RARITY, TEAM, acts, luckOf, monsters } from "@/lib/town/cast";
+import { BALLS, RARITY, TEAM, acts, luckOf, monsters } from "@/lib/town/cast";
+import { canSurf, captureOdds } from "@/lib/town/encounters";
 import { BAG, NEW, openTown, type Look, type Meet, type Save, type Town as Engine } from "@/lib/town/engine";
 import type { Dir } from "@/lib/town/map";
 import { festivalOn, fireworksAt, nextFestival, snowmenOn } from "@/lib/town/calendar";
@@ -44,6 +45,7 @@ function load(): Save | null {
         x: whole(s.x, 0, 99, NEW.x),
         y: whole(s.y, 0, 99, NEW.y),
         first: Boolean(s.first),
+        sightings: Object.fromEntries(Object.entries(s.sightings ?? {}).filter(([k, v]) => /^\d{3}$/.test(k) && whole(v, 1, 1e6, 0) > 0)) as Record<string, number>,
         found: { day: whole(s.found?.day, 0, 1e6, 0), at: (Array.isArray(s.found?.at) ? s.found.at : []).filter((n: unknown) => whole(n, 0, 99, -1) >= 0).slice(0, 20) },
       };
     }
@@ -61,8 +63,9 @@ export function Town({ messages, spoken, focus, onTalk, onScene, onSaid }: { mes
   const [meet, setMeet] = useState<Meet | null>(null);
   const [slot, setSlot] = useState<number | null>(null);
   const [wardrobe, setWardrobe] = useState(false);
-  const [petCount, setPetCount] = useState(0);
+  const [releaseNotice, setReleaseNotice] = useState("");
   const [people, setPeople] = useState(1);
+  const [visitors, setVisitors] = useState<Pick<Player, "id" | "name" | "face">[]>([]);
   const [moved, setMoved] = useState(false);
   const [failed, setFailed] = useState(false);
   who.current = me;
@@ -79,8 +82,7 @@ export function Town({ messages, spoken, focus, onTalk, onScene, onSaid }: { mes
     if ((id === "mark" || id === "girl") && g.balls === 0) town.current?.refillBalls();
   };
   const openSlot = (i: number) => {
-    setSlot(i);
-    setPetCount((c) => c + 1);
+    setSlot(i); setReleaseNotice("");
     town.current?.cheer(i);
   };
   const known = Boolean(me);
@@ -124,8 +126,9 @@ export function Town({ messages, spoken, focus, onTalk, onScene, onSaid }: { mes
             const places = rest.map((p) => `${p.id}${p.n}.${p.a}`).join();
             if (places !== before) { before = places; lively = performance.now(); }
             t.hear(rest); others = rest.length; misses = 0; setPeople(others + 1);
+            setVisitors([...rest].sort((a, b) => a.id.localeCompare(b.id)).slice(0, 3));
             if (said !== undefined) tell.current.onSaid?.(said);
-          } catch { if (!stopped && ++misses > 2) { t.hear([]); others = 0; setPeople(1); } } // one lost answer on a train is no reason for everyone to vanish
+          } catch { if (!stopped && ++misses > 2) { t.hear([]); others = 0; setPeople(1); setVisitors([]); } } // one lost answer on a train is no reason for everyone to vanish
           asking = false;
         }
         if (stopped) return;
@@ -195,7 +198,7 @@ export function Town({ messages, spoken, focus, onTalk, onScene, onSaid }: { mes
 
       {inTown && (
         <>
-          <div className="veil absolute left-1/2 top-0 flex w-max max-w-full -translate-x-1/2 flex-wrap items-center justify-center gap-x-3 gap-y-1">
+          <div className="veil absolute inset-x-[10%] top-1 flex flex-wrap items-center justify-center gap-x-3 gap-y-1">
             {me && (
               <button
                 type="button"
@@ -232,13 +235,18 @@ export function Town({ messages, spoken, focus, onTalk, onScene, onSaid }: { mes
                 </li>
               ))}
             </ul>
+            {canSurf(save.team) && <span className="font-mono text-[10px] text-mute" title="Two Water Pokémon let you surf into the open sea">surf</span>}
             <span className="flex items-center gap-1.5" title="Grows while you search tall grass or the water shore">
               <span className="font-mono text-[10px] text-mute">luck</span>
               <span aria-hidden className="flex gap-[2px]">{[0, 1, 2, 3, 4].map((i) => <span key={i} className={`h-2.5 w-1.5 ${luckOf(save.luck) * 5 > i + 0.02 ? "bg-ink" : "bg-edge"}`} />)}</span>
             </span>
+            {visitors.length > 0 && (
+              <span className="flex items-center gap-1 border-l border-line pl-2" role="group" aria-label={`${people} players in town including you`} title={`${people} players in town`}>
+                {visitors.map((p) => <span key={p.id} title={p.name}><Face n={p.face} size={24} /></span>)}
+                {people > 4 && <span className="pixel text-[12px] text-mute">3+</span>}
+              </span>
+            )}
           </div>
-          <Stay show={people > 1} ms={300}><p className="veil absolute right-0 top-8 px-2 font-mono text-[11px] leading-6 text-mute max-sm:top-[62px]">{people} here</p></Stay>
-          {moved && !open && <a href="/town/CREDITS.txt" target="_blank" className="veil absolute bottom-0 left-1/2 -translate-x-1/2 px-1.5 font-mono text-[10px] leading-5 text-mute hover:text-ink">art credits</a>}
           {!moved && !open && (
             <p className="veil pointer-events-none absolute bottom-0 left-1/2 -translate-x-1/2 whitespace-nowrap px-3 font-mono text-[11px] leading-5 text-mute">
               <span className="[@media(pointer:coarse)]:hidden">arrows to walk · shift to run · space to act{onTalk && " · t to chat"}</span>
@@ -308,7 +316,7 @@ export function Town({ messages, spoken, focus, onTalk, onScene, onSaid }: { mes
               {meet.phase === "choose" && (
                 <Choices left>
                   <button data-choice ref={take} type="button" onClick={() => town.current?.throwBall()} className={`${choice} flex items-center gap-2`}>
-                    <Ball size={14} />catch <span className="opacity-65">{Math.round(CATCH[beast.rarity] * 100)}%</span>
+                    <Ball size={14} />catch <span className="opacity-65">{Math.round(captureOdds(meet.monster, save.sightings) * 100)}%</span>
                   </button>
                   <button data-choice type="button" onClick={() => town.current?.leave()} className={choice}>run away</button>
                 </Choices>
@@ -352,34 +360,27 @@ export function Town({ messages, spoken, focus, onTalk, onScene, onSaid }: { mes
         </Box>
       )}</Stay>
       <Stay show={Boolean(slot !== null && inspected && !meet && !talk && !wardrobe)}>{slot !== null && inspected && !meet && !talk && !wardrobe && (
-        <Box label={inspected.name}>
+        <Box label={inspected.name} compact>
           <div className="flex items-start gap-3">
-            <span className="pixel-box grid size-[60px] shrink-0 place-items-center overflow-hidden bg-raise">
-              <EmeraldAnimSprite dex={inspected.dex} size={58} replayKey={petCount} />
+            <span className="pixel-box grid size-[48px] shrink-0 place-items-center overflow-hidden bg-raise">
+              <EmeraldAnimSprite dex={inspected.dex} size={46} />
             </span>
             <div className="min-w-0 flex-1">
-              <p className="pixel flex items-center justify-between gap-2 text-[14px] leading-5 text-ink">
-                <span className="flex items-center gap-1.5">
+              <p className="pixel flex flex-wrap items-baseline gap-x-2 gap-y-0 text-[14px] leading-4 text-ink">
+                <span className="flex items-baseline gap-1.5">
                   {inspected.name}
                   <span className="font-mono text-[10px] text-mute">Lv.{inspected.level} · {inspected.height.toFixed(1)}m</span>
                 </span>
-                <span className="font-mono text-[10px] text-mute">{inspected.type} · {RARITY[inspected.rarity]}</span>
+                <span className="ml-auto font-mono text-[10px] leading-4 text-mute">{inspected.type} · {RARITY[inspected.rarity]}</span>
               </p>
-              <Typed key={`${inspected.dex}-${petCount}`} text={partnerLine(inspected, petCount)} className="mt-0.5 min-h-5 text-[12.5px] leading-[18px]" />
-              <p className="text-[11.5px] leading-4 text-mute">{inspected.about}</p>
-              <Choices left>
-                <button
-                  data-choice
-                  ref={take}
-                  type="button"
-                  onClick={() => { setPetCount((c) => c + 1); town.current?.cheer(slot); }}
-                  className={choice}
-                >
-                  pet ♥
-                </button>
-                <button data-choice type="button" onClick={() => { setSlot(null); box.current?.focus({ preventScroll: true }); }} className={choice}>keep</button>
-                <button data-choice type="button" onClick={() => { town.current?.letGo(slot); setSlot(null); box.current?.focus({ preventScroll: true }); }} className={choice}>release</button>
-              </Choices>
+              <Typed key={inspected.dex} text={partnerLine(inspected)} className="mt-0.5 min-h-5 text-[12.5px] leading-[18px]" />
+              <div className="mt-0.5 flex justify-end">
+                <button data-choice ref={take} type="button" onClick={() => {
+                  if (!town.current?.letGo(slot)) { setReleaseNotice("Return to shore before releasing a surfing partner."); return; }
+                  setSlot(null); box.current?.focus({ preventScroll: true });
+                }} className="pixel h-7 px-1.5 text-[12px] text-red-400 hover:text-red-300 focus-visible:underline">remove</button>
+              </div>
+              {releaseNotice && <p role="status" className="text-[12px] text-mute">{releaseNotice}</p>}
             </div>
           </div>
         </Box>
@@ -390,9 +391,9 @@ export function Town({ messages, spoken, focus, onTalk, onScene, onSaid }: { mes
 
 /** Moves the keyboard focus here, unless somebody is writing a message. */
 const take = (el: HTMLElement | null) => { if (el && document.activeElement?.tagName !== "INPUT") el.focus({ preventScroll: true }); };
-const choice = "pixel h-8 px-2.5 text-[12.5px] [@media(pointer:coarse)]:h-10 text-soft outline-none hover:bg-ink hover:text-bg focus:bg-ink focus:text-bg";
+const choice = "pixel inline-flex h-8 items-center justify-center px-2.5 text-center text-[12.5px] [@media(pointer:coarse)]:h-10 text-soft outline-none hover:bg-ink hover:text-bg focus:bg-ink focus:text-bg";
 const Choices = ({ children, left }: { children: React.ReactNode; left?: boolean }) => <div className={`mt-1 flex gap-1 ${left ? "" : "-mr-1.5 justify-end"}`}>{children}</div>;
-const Box = ({ label, children }: { label: string; children: React.ReactNode }) => <div role="group" aria-label={label} className="pixel-box pop absolute inset-x-3 bottom-3 mx-auto max-w-[396px] px-3 pb-1.5 pt-2.5">{children}</div>;
+const Box = ({ label, children, compact }: { label: string; children: React.ReactNode; compact?: boolean }) => <div role="group" aria-label={label} className={`pixel-box pop absolute bottom-3 left-1/2 w-[min(396px,calc(100%-24px))] -translate-x-1/2 px-3 ${compact ? "py-1.5" : "pb-1.5 pt-2.5"}`}>{children}</div>;
 
 /** Text that types itself. Every letter has its place from the start, so lines never jump. */
 function Typed({ text, className = "" }: { text: string; className?: string }) {
@@ -422,29 +423,26 @@ function TruckForm({ onReady, onTry, onTall }: { onReady: (name: string, face: n
     setBusy(false);
   };
   return (
-    <form ref={form} onSubmit={go} className="pixel-box board absolute inset-x-3 bottom-2 mx-auto max-w-[432px] px-3.5 pb-2.5 pt-2.5">
-      <div className="flex items-center gap-3">
-        <span className="pixel-box grid size-[52px] shrink-0 place-items-end justify-center overflow-hidden bg-raise">
-          <Passerby look={face} />
+    <form ref={form} onSubmit={go} className="pixel-box board absolute inset-x-3 bottom-2 mx-auto max-w-[var(--truck-width,400px)] px-2.5 py-1">
+      <div className="flex items-center gap-2">
+        <span className="pixel-box relative grid size-10 shrink-0 place-items-end justify-center overflow-hidden bg-raise">
+          <Passerby look={face} className="absolute bottom-0 left-1/2 -translate-x-1/2 origin-bottom scale-75" />
         </span>
         <div className="min-w-0 flex-1">
-          <p className="flex items-baseline justify-between gap-2">
-            <span className="pixel text-[13.5px] leading-5 text-ink">Almost there! What is your name?</span>
-            <span aria-live="polite" className="shrink-0 font-mono text-[10px] text-mute">{acts[face].name}</span>
-          </p>
-          <div className="flex items-center gap-3 border-b-2 border-ink">
-            <input ref={(i) => { if (i && !i.dataset.met) { i.dataset.met = "1"; if (matchMedia("(pointer: fine)").matches) i.focus({ preventScroll: true }); } }} value={name} onChange={(e) => setName(e.target.value)} maxLength={NAME_MAX} aria-label="Your name" aria-describedby="truck-error" autoComplete="nickname" enterKeyHint="go" placeholder="your name…" className="h-9 min-w-0 flex-1 bg-transparent font-mono text-[16px] text-ink outline-none placeholder:text-dim" />
+          <p className="pixel text-[12px] leading-4 text-ink">What’s your name?</p>
+          <div className="flex items-center gap-1.5 border-b-2 border-ink">
+            <input ref={(i) => { if (i && !i.dataset.met) { i.dataset.met = "1"; if (matchMedia("(pointer: fine)").matches) i.focus({ preventScroll: true }); } }} value={name} onChange={(e) => setName(e.target.value)} maxLength={NAME_MAX} aria-label="Your name" aria-describedby="truck-error" autoComplete="nickname" enterKeyHint="go" placeholder="your name…" className="h-7 min-w-0 flex-1 bg-transparent font-mono text-[16px] text-ink outline-none placeholder:text-dim" />
             <span aria-hidden className={`font-mono text-[10px] ${name.length >= NAME_MAX ? "text-ink" : "text-dim"}`}>{name.length}/{NAME_MAX}</span>
-            <button disabled={busy || !name.trim()} className="pixel h-9 text-[13px] text-ink disabled:opacity-40">get off →</button>
+            <button disabled={busy || !name.trim()} className="pixel h-7 text-[13px] text-ink disabled:opacity-40">get off →</button>
           </div>
         </div>
       </div>
       <p id="truck-error" role="alert" className="text-[12.5px] leading-5 text-ink empty:hidden">{error}</p>
       <div className="folds">
-        <div role="radiogroup" aria-label="Your character" className="grid grid-cols-9 gap-px">
+        <div role="radiogroup" aria-label="Your character" className="mx-auto grid w-full grid-cols-9 gap-px">
           {offered(me?.face).map((i) => (
-            <button key={i} type="button" role="radio" aria-checked={face === i} aria-label={acts[i].name} title={acts[i].name} onClick={() => setFace(i)} className={`mt-2 grid h-[40px] place-items-center overflow-hidden [&:nth-child(n+10)]:mt-0 ${face === i ? "bg-line outline-2 -outline-offset-2 outline-ink" : "opacity-80 hover:bg-lift hover:opacity-100"}`}>
-              <Face n={i} size={40} plain />
+            <button key={i} type="button" role="radio" aria-checked={face === i} aria-label={acts[i].name} title={acts[i].name} onClick={() => setFace(i)} className={`mt-0.5 grid h-7 place-items-center overflow-hidden [&:nth-child(n+10)]:mt-0 ${face === i ? "bg-line outline-2 -outline-offset-2 outline-ink" : "opacity-80 hover:bg-lift hover:opacity-100"}`}>
+              <Face n={i} size={28} plain />
             </button>
           ))}
         </div>

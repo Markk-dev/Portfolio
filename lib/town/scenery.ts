@@ -2,7 +2,7 @@
 // so the rest of the town can treat them like any other piece.
 import { ball, paint, type Easel } from "./brush";
 import { FLORA, pile } from "./flora";
-import { HOMES } from "./homes";
+import { BUILDING_NAMES, HOMES } from "./homes";
 
 type Box = readonly [number, number, number, number];
 type Piece = readonly [w: number, h: number, by: (e: Easel, old: (x: number, y: number, w: number, h: number, dx: number, dy: number) => void) => void];
@@ -53,8 +53,13 @@ export function places(from: number): Record<string, Box> {
   return out;
 }
 /** The sprite sheet with the new pieces below it. */
-export function* extend(tiles: HTMLImageElement): Generator<void, HTMLCanvasElement> {
+export function* extend(tiles: HTMLImageElement, buildings: HTMLImageElement[]): Generator<void, HTMLCanvasElement> {
   const spot = places(tiles.height), c = document.createElement("canvas"); c.width = Math.max(320, tiles.width); c.height = Math.max(...Object.values(spot).map(([, y, , h]) => y + h));
-  const g = c.getContext("2d", { willReadFrequently: true })!; g.drawImage(tiles, 0, 0); for (const [name, [w, h, by]] of Object.entries(PIECES)) { g.drawImage(paint(w, h, (e) => by(e, (x, y, ow, oh, dx, dy) => e.c.getContext("2d")!.drawImage(tiles, x, y, ow, oh, dx, dy, ow, oh))), spot[name][0], spot[name][1]); yield; }
+  const g = c.getContext("2d", { willReadFrequently: true })!; g.drawImage(tiles, 0, 0); for (const [name, [w, h, by]] of Object.entries(PIECES)) {
+    const building = BUILDING_NAMES.indexOf(name as (typeof BUILDING_NAMES)[number]);
+    if (building >= 0) g.drawImage(buildings[building], spot[name][0], spot[name][1], w, h);
+    else g.drawImage(paint(w, h, (e) => by(e, (x, y, ow, oh, dx, dy) => e.c.getContext("2d")!.drawImage(tiles, x, y, ow, oh, dx, dy, ow, oh))), spot[name][0], spot[name][1]);
+    yield;
+  }
   return c;
 }

@@ -100,6 +100,7 @@ export type Thing = { art: string; x: number; y: number; w: number; h: number };
 export const things: Thing[] = [];
 const put = (art: string, x: number, y: number, w = 1, h = 1) => { things.push({ art, x, y, w, h }); };
 put("houseA", 16, 17, 5, 4); put("houseB", 34, 16, 5, 4); put("lab", 14, 30, 5, 3); put("cafe", 38, 29, 5, 4);
+put("hut", 4, 23, 3, 3); put("clocktower", 54, 20, 3, 5);
 put("truck", 22, 19, 5, 2); put("fountain", 28, 24, 3, 3); put("bench", 24, 30, 3); put("mailbox", 21, 20); put("sign", 33, 20); put("sign", 25, 35);
 for (const [x, y] of [[24, 23], [34, 23], [31, 32], [44, 32]]) put("lamp", x, y);
 // the lookout, the beach and the camp
