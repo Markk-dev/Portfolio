@@ -10,5 +10,14 @@ Pokémon & Emerald animations
   Original sprites © Nintendo / Game Freak / Creatures Inc.
   Changes made: curated Hoenn/Emerald roster of 40 Pokémon, converted to the town's five-grey monochrome palette and packed into sprite sheets via scripts/town-sprites.mjs.
 
+Overworld visitors and Victini
+  Sprite sheets supplied by Mark Vincent Madrid (public/town/wild/source).
+  Pokémon sprites © Nintendo / Game Freak / Creatures Inc.
+  Changes made: converted to monochrome for the town via scripts/build-town-wild.mjs.
+
+Buildings
+  Source sprite sheets supplied by Mark Vincent Madrid (public/town/buildings/source).
+  Changes made: isolated buildings and converted to monochrome for the town.
+
 Pokéball animation sprites & town tiles
   The 10-frame Pokéball animation sheet (pokeball.png) and the ground, houses, trees, fountain, truck and small objects (tiles.png) were drawn for this site in the same five-grey palette.

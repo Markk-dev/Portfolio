@@ -162,11 +162,11 @@ export function Chat() {
   return (
     <dialog ref={dialog} className={`sheet ${chatOpen === "play" || shown === "play" ? "sheet-game" : ""}`} aria-label="Community chat" onClose={() => setChatOpen(false)} onClick={(e) => { if ((e.target as HTMLElement).dataset.close !== undefined) setChatOpen(false); }}>
       <div data-close className="sheet-game-content relative grid h-full grid-rows-[minmax(0,1fr)] items-center gap-9 px-4 pb-4 pt-2 lg:grid-cols-[minmax(268px,340px)_minmax(0,720px)] lg:justify-between lg:px-[clamp(24px,4vw,72px)] lg:py-6">
-        <button type="button" onClick={() => setChatOpen(false)} aria-label="Close" className="absolute right-2 top-2 z-10 grid size-11 place-items-center text-mute hover:text-ink lg:right-4 lg:top-4">
+        <button type="button" onClick={() => setChatOpen(false)} aria-label="Close" className="absolute left-2 top-2 z-10 grid size-11 place-items-center text-mute hover:text-ink lg:left-auto lg:right-4 lg:top-4">
           <span className="lg:hidden"><Icon name="close" size={20} /></span><span className="hidden font-mono text-[13px] lg:inline">esc</span>
         </button>
         <section aria-label="Community" className="flex h-full min-h-0 flex-col max-lg:mx-auto max-lg:w-full max-lg:max-w-[560px] lg:h-[min(480px,86dvh)]">
-          <div role="group" aria-label="View" className="flex h-11 items-center gap-5 lg:hidden">
+          <div role="group" aria-label="View" className="flex h-11 items-center justify-end gap-5 lg:hidden">
             {(["chat", "play"] as const).map((v) => <button key={v} type="button" aria-pressed={view === v} onClick={() => setView(v)} className={`pixel h-11 text-[16px] ${view === v ? "text-ink underline decoration-1 underline-offset-[6px]" : "text-dim"}`}>{v === "play" ? "town" : v}</button>)}
           </div>
           <p className={`flex h-9 items-center gap-2 font-mono text-[12px] text-mute ${view === "play" ? "max-lg:hidden" : ""}`}><Icon name="chat" />{count} {count === 1 ? "message" : "messages"} today</p>
@@ -203,10 +203,9 @@ export function Chat() {
                   <span className={`${view === "play" ? "town-chat-field" : "pixel-box"} flex min-w-0 flex-1 items-center pl-2 pr-1`}>
                     {step === "name"
                       ? <input key="name" ref={field} value={name} onChange={(e) => setName(e.target.value)} maxLength={NAME_MAX} aria-label="Your name" aria-describedby="chat-error" autoComplete="nickname" enterKeyHint="go" placeholder="your name…" className={input} />
-                      : <input key="text" ref={field} value={text} onChange={(e) => setText(e.target.value)} maxLength={TEXT_MAX} aria-label="Your message" aria-describedby="chat-error" autoComplete="off" enterKeyHint="send" placeholder="say something…" className={input} />}
-                    <button disabled={busy || (step === "name" ? !name.trim() : wait > 0 || !text.trim())} className="pixel h-11 min-w-[52px] shrink-0 px-2 text-[14px] text-ink transition-opacity disabled:opacity-40">{step === "name" ? (me?.name ? "save" : "join") : wait > 0 ? `${wait}s` : "send"}</button>
+                      : <input key="text" ref={field} value={text} onChange={(e) => setText(e.target.value)} maxLength={TEXT_MAX} aria-label="Your message" aria-describedby="chat-error" autoComplete="off" enterKeyHint="send" placeholder="say something…" className={`${input} ${view === "play" ? "text-[13px]" : ""}`} />}
+                    <button disabled={busy || (step === "name" ? !name.trim() : wait > 0 || !text.trim())} aria-label={step === "name" ? "Join town" : "Send message"} className="pixel grid h-11 min-w-[44px] shrink-0 place-items-center px-2 text-[18px] text-ink transition-opacity disabled:opacity-40">{step === "name" ? (me?.name ? "save" : "join") : wait > 0 ? `${wait}s` : "↑"}</button>
                   </span>
-                  {view === "play" && <RecentComment message={messages?.at(-1)} onClick={() => setView("chat")} />}
                 </form>
               )
             ) : inTruck ? (
@@ -248,10 +247,4 @@ function useWide() {
   const [wide, setWide] = useState<boolean | null>(null);
   useEffect(() => { const q = matchMedia("(min-width: 58rem)"), set = () => setWide(q.matches); set(); q.addEventListener("change", set); return () => q.removeEventListener("change", set); }, []);
   return wide;
-}
-
-function RecentComment({ message, onClick }: { message?: Message; onClick?: () => void }) {
-  const content = <><span className="block truncate font-mono text-[10px] text-dim">{message?.name ?? "recent chat"}</span><span className="block truncate text-[12px] text-mute">{message?.text ?? "No comments yet"}</span></>;
-  const cls = "min-w-0 flex-1 px-2 text-left";
-  return onClick ? <button type="button" onClick={onClick} aria-label="Open recent comments" className={cls}>{content}</button> : <div aria-label="Recent comment" className={cls}>{content}</div>;
 }

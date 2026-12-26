@@ -8,6 +8,9 @@ import { hurryUp } from "@/lib/calm";
 import { loadTown } from "@/lib/town/dress";
 import { BALLS, RARITY, TEAM, acts, luckOf, monsters } from "@/lib/town/cast";
 import { canSurf, captureOdds } from "@/lib/town/encounters";
+import { startingLevel } from "@/lib/town/progression";
+import { moveName, type Battle, type BattleChoice } from "@/lib/town/battle";
+import type { BattleStatus } from "@/lib/town/battle-store";
 import { BAG, NEW, openTown, type Look, type Meet, type Save, type Town as Engine } from "@/lib/town/engine";
 import type { Dir } from "@/lib/town/map";
 import { festivalOn, fireworksAt, nextFestival, snowmenOn } from "@/lib/town/calendar";
@@ -38,9 +41,12 @@ function load(): Save | null {
     if (s && typeof s === "object") {
       // Migrating from the old 6-ball / 3-slot save keeps your Pokémon and refills your Pokéball bag to 10!
       const balls = raw ? whole(s.balls, 0, BAG, BALLS) : Math.max(whole(s.balls, 0, BALLS, 0), BALLS);
+      const team = (Array.isArray(s.team) ? s.team : []).filter((n: unknown) => whole(n, 0, monsters.length - 1, -1) >= 0).slice(0, TEAM) as number[];
       return {
         balls,
-        team: (Array.isArray(s.team) ? s.team : []).filter((n: unknown) => whole(n, 0, monsters.length - 1, -1) >= 0).slice(0, TEAM),
+        team,
+        levels: team.map((m, i) => whole(s.levels?.[i], 1, 100, startingLevel(m))),
+        growth: team.map((_, i) => whole(s.growth?.[i], 0, 17, 0)),
         luck: whole(s.luck, 0, 1e6, 0),
         x: whole(s.x, 0, 99, NEW.x),
         y: whole(s.y, 0, 99, NEW.y),
@@ -68,6 +74,14 @@ export function Town({ messages, spoken, focus, onTalk, onScene, onSaid }: { mes
   const [visitors, setVisitors] = useState<Pick<Player, "id" | "name" | "face">[]>([]);
   const [moved, setMoved] = useState(false);
   const [failed, setFailed] = useState(false);
+  const [battleStatus, setBattleStatus] = useState<BattleStatus | null>(null);
+  const [battleError, setBattleError] = useState("");
+  const [battleNotice, setBattleNotice] = useState("");
+  const battleLive = Boolean(battleStatus?.battle || battleStatus?.offer || battleNotice);
+  useEffect(() => {
+    if (battleStatus?.battle) setBattleNotice("");
+    else if (battleNotice) { const timer = setTimeout(() => setBattleNotice(""), 60_000); return () => clearTimeout(timer); }
+  }, [battleStatus?.battle, battleNotice]);
   who.current = me;
   const tell = useRef({ onScene, onSaid }); tell.current = { onScene, onSaid };
   const met = useRef<Record<string, number>>({}), mine = useRef(save); mine.current = save;
@@ -89,7 +103,7 @@ export function Town({ messages, spoken, focus, onTalk, onScene, onSaid }: { mes
 
   useEffect(() => {
     if (!known) return;
-    let stopped = false, timer = 0;
+    let stopped = false, timer = 0, ballTimer = 0;
     const saved = load(), truck = !saved || !who.current!.name, since = Date.now(), el = canvas.current!;
     if (saved) {
       setSave(saved);
@@ -105,12 +119,25 @@ export function Town({ messages, spoken, focus, onTalk, onScene, onSaid }: { mes
         read: chat,
         pet: openSlot,
         meet: setMeet,
+        claimBall: async (spot, x, y) => {
+          try {
+            const res = await fetch("/api/town/balls", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ spot, x, y }) });
+            if (!res.ok) return false;
+            const data = await res.json() as { spots: number[]; claimed: boolean };
+            if (!stopped) town.current?.ballSpots(data.spots);
+            return data.claimed;
+          } catch { return false; }
+        },
         save: (s) => { setSave(s); try { localStorage.setItem(STORE, JSON.stringify(s)); } catch {} },
         stir: () => stir(),
         scene: (s) => { setScene(s); tell.current.onScene?.(s); if (s === "town") { box.current?.focus({ preventScroll: true }); setTimeout(() => { if (!stopped) chat("mark"); }, 1500); } },
       }, { name: who.current!.name || "guest", face: who.current!.face, save: saved ?? NEW, truck }));
       setScene(truck ? "truck" : "town");
       if (!truck && focus) box.current?.focus({ preventScroll: true });
+      const lookForBalls = async () => {
+        try { const res = await fetch("/api/town/balls", { cache: "no-store" }); if (res.ok && !stopped) t.ballSpots((await res.json() as { spots: number[] }).spots); } catch {}
+      };
+      void lookForBalls(); ballTimer = window.setInterval(() => void lookForBalls(), 5_000);
       let others = 0, began = 0, asking = false, misses = 0, lively = 0, moved = performance.now(), before = "";
       const sync = async () => {
         clearTimeout(timer);
@@ -142,10 +169,36 @@ export function Town({ messages, spoken, focus, onTalk, onScene, onSaid }: { mes
       sync();
     }).catch(() => { if (!stopped) setFailed(true); });
     const size = new ResizeObserver(() => town.current?.resize()); size.observe(el);
-    return () => { stopped = true; clearTimeout(timer); size.disconnect(); town.current?.stop(); town.current = null; };
+    return () => { stopped = true; clearTimeout(timer); clearInterval(ballTimer); size.disconnect(); town.current?.stop(); town.current = null; };
   }, [known, focus]);
 
   useEffect(() => { if (me?.name) town.current?.become(me.name, me.face); }, [me?.name, me?.face]);
+
+  useEffect(() => {
+    if (scene !== "town" || !me?.visitor) return;
+    let stopped = false;
+    const poll = async () => {
+      try {
+        const res = await fetch(`/api/town/battle?visitor=${encodeURIComponent(me.visitor)}`, { cache: "no-store" });
+        if (res.ok && !stopped) setBattleStatus(await res.json() as BattleStatus);
+      } catch {}
+    };
+    void poll(); const timer = setInterval(() => void poll(), battleLive ? 1200 : 3500);
+    return () => { stopped = true; clearInterval(timer); };
+  }, [scene, me?.visitor, battleLive]);
+
+  const battleAction = async (action: string, target?: string, choice?: BattleChoice) => {
+    if (!me?.name) return;
+    setBattleError("");
+    try {
+      const res = await fetch("/api/town/battle", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ visitor: me.visitor, name: me.name, team: save.team, levels: save.levels, action, target, choice }) });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error ?? "Battle unavailable.");
+      setBattleStatus(data as BattleStatus);
+      if (action === "invite") setBattleNotice("Challenge sent. Waiting for a reply…");
+      else setBattleNotice("");
+    } catch (error) { setBattleError(error instanceof Error ? error.message : "Battle unavailable."); }
+  };
 
   // what this visitor writes floats over their own character straight away
   useEffect(() => { if (spoken) town.current?.say(spoken, spoken.by ?? ""); }, [spoken]);
@@ -171,7 +224,7 @@ export function Town({ messages, spoken, focus, onTalk, onScene, onSaid }: { mes
     const dir = KEYS[e.code];
     if (dir !== undefined) {
       e.preventDefault();
-      if (talk || meet || slot !== null || wardrobe) { // arrows move between a box's buttons
+      if (talk || meet || slot !== null || wardrobe || battleStatus?.battle) { // arrows move between a box's buttons
         if (on && !e.repeat) { const all = [...box.current!.querySelectorAll<HTMLElement>("[data-choice]")], i = all.indexOf(document.activeElement as HTMLElement); if (all.length) all[(i + (dir === 0 || dir === 2 ? 1 : all.length - 1)) % all.length]?.focus(); }
         return;
       }
@@ -180,9 +233,9 @@ export function Town({ messages, spoken, focus, onTalk, onScene, onSaid }: { mes
     } else if (on && !e.repeat && e.target === box.current && ["Space", "Enter", "KeyE"].includes(e.code)) { e.preventDefault(); if (talk) next(); else town.current?.act(); }
     else if (on && e.key === "Escape" && (talk || slot !== null || wardrobe)) { e.preventDefault(); e.stopPropagation(); if (talk) endTalk(); setSlot(null); setWardrobe(false); }
   };
-  useEffect(() => { if (talk || meet || slot !== null || wardrobe) release(); }, [talk, meet, slot, wardrobe]);
+  useEffect(() => { if (talk || meet || slot !== null || wardrobe || battleStatus?.battle) release(); }, [talk, meet, slot, wardrobe, battleStatus?.battle]);
 
-  const inTown = scene === "town", open = Boolean(talk || meet || slot !== null || wardrobe);
+  const inTown = scene === "town", open = Boolean(talk || meet || slot !== null || wardrobe || battleStatus?.battle);
   const beast = meet ? monsters[meet.monster] : null;
   const inspected = slot !== null && save.team[slot] !== undefined ? monsters[save.team[slot]] : null;
 
@@ -198,7 +251,7 @@ export function Town({ messages, spoken, focus, onTalk, onScene, onSaid }: { mes
 
       {inTown && (
         <>
-          <div className="veil absolute inset-x-[10%] top-1 flex flex-wrap items-center justify-center gap-x-3 gap-y-1">
+          <div className="veil absolute inset-x-2 top-1 flex max-w-[calc(100%-16px)] flex-wrap items-center justify-start gap-x-2 gap-y-1 sm:inset-x-4 sm:max-w-[calc(100%-32px)]">
             {me && (
               <button
                 type="button"
@@ -215,7 +268,7 @@ export function Town({ messages, spoken, focus, onTalk, onScene, onSaid }: { mes
               <Ball size={16} />
               <span className="pixel text-[13px] leading-none text-ink"><span className="sr-only">Pokéballs left: </span>{save.balls}</span>
             </span>
-            <ul className="flex items-center gap-1" aria-label="Your Pokémon party">
+            <ul className="flex shrink-0 items-center gap-1" aria-label="Your Pokémon party">
               {Array.from({ length: TEAM }, (_, i) => (
                 <li key={i} className="size-[26px]">
                   {save.team[i] === undefined ? (
@@ -242,7 +295,7 @@ export function Town({ messages, spoken, focus, onTalk, onScene, onSaid }: { mes
             </span>
             {visitors.length > 0 && (
               <span className="flex items-center gap-1 border-l border-line pl-2" role="group" aria-label={`${people} players in town including you`} title={`${people} players in town`}>
-                {visitors.map((p) => <span key={p.id} title={p.name}><Face n={p.face} size={24} /></span>)}
+                {visitors.map((p) => <button key={p.id} type="button" disabled={save.team.length < 3 || Boolean(battleStatus?.battle)} onClick={() => void battleAction("invite", p.id)} title={`Challenge ${p.name} to a Pokémon battle (3 Pokémon minimum)`} aria-label={`Challenge ${p.name} to battle`} className="disabled:opacity-50"><Face n={p.face} size={24} /></button>)}
                 {people > 4 && <span className="pixel text-[12px] text-mute">3+</span>}
               </span>
             )}
@@ -369,7 +422,7 @@ export function Town({ messages, spoken, focus, onTalk, onScene, onSaid }: { mes
               <p className="pixel flex flex-wrap items-baseline gap-x-2 gap-y-0 text-[14px] leading-4 text-ink">
                 <span className="flex items-baseline gap-1.5">
                   {inspected.name}
-                  <span className="font-mono text-[10px] text-mute">Lv.{inspected.level} · {inspected.height.toFixed(1)}m</span>
+                  <span className="font-mono text-[10px] text-mute">Lv.{save.levels[slot!] ?? inspected.level} · {inspected.height.toFixed(1)}m</span>
                 </span>
                 <span className="ml-auto font-mono text-[10px] leading-4 text-mute">{inspected.type} · {RARITY[inspected.rarity]}</span>
               </p>
@@ -385,8 +438,39 @@ export function Town({ messages, spoken, focus, onTalk, onScene, onSaid }: { mes
           </div>
         </Box>
       )}</Stay>
+      {inTown && !battleStatus?.battle && (battleError || battleNotice) && <p role="status" className="absolute bottom-14 left-3 right-3 z-20 truncate bg-bg/90 px-2 py-1 font-mono text-[11px] text-ink">{battleError || battleNotice}</p>}
+      <Stay show={Boolean(inTown && battleStatus?.offer && !battleStatus?.battle)}>{inTown && battleStatus?.offer && !battleStatus?.battle && (
+        <Box label="Battle challenge">
+          <p className="pixel text-[14px] text-ink">{battleStatus.offer.from.name} challenges you!</p>
+          <p className="text-[12px] text-mute">Bring at least three Pokémon. Your team will battle with type strengths and weaknesses.</p>
+          <Choices>
+            <button type="button" onClick={() => void battleAction("decline")} className={choice}>decline</button>
+            <button type="button" disabled={save.team.length < 3} onClick={() => void battleAction("accept")} className={`${choice} disabled:opacity-40`}>accept →</button>
+          </Choices>
+        </Box>
+      )}</Stay>
+      {inTown && battleStatus?.battle && me && <BattlePanel battle={battleStatus.battle} meId={you} error={battleError} onChoice={(choice) => void battleAction("choose", undefined, choice)} onLeave={() => void battleAction("leave")} />}
     </div>
   );
+}
+
+function BattlePanel({ battle, meId, error, onChoice, onLeave }: { battle: Battle; meId: string; error: string; onChoice: (choice: BattleChoice) => void; onLeave: () => void }) {
+  const mine = battle.a.id === meId ? battle.a : battle.b, theirs = battle.a.id === meId ? battle.b : battle.a;
+  const mineMon = mine.team[mine.active], otherMon = theirs.team[theirs.active], waiting = Boolean(mine.choice);
+  const health = (hp: number, max: number) => <span className="block h-1.5 w-full bg-edge"><span className="block h-full bg-ink transition-[width] duration-300" style={{ width: `${Math.round(100 * hp / max)}%` }} /></span>;
+  return <div role="dialog" aria-label="Pokémon battle" className="absolute inset-0 z-30 overflow-y-auto bg-bg px-3 py-3 text-ink">
+    <div className="mx-auto flex min-h-full max-w-[440px] flex-col gap-2">
+      <div className="flex items-center justify-between font-mono text-[11px]"><span>trainer battle · turn {battle.turn}</span><button type="button" onClick={onLeave} className="text-red-400">{battle.winner ? "done" : "forfeit"}</button></div>
+      <div className="flex items-center justify-end gap-3 border-b border-line pb-2"><div className="w-36 text-right text-[12px]"><p>{theirs.name} · {monsters[otherMon.species].name} Lv.{otherMon.level}</p>{health(otherMon.hp, otherMon.maxHp)}<span className="font-mono text-[10px]">{otherMon.hp}/{otherMon.maxHp} HP</span></div><EmeraldAnimSprite dex={monsters[otherMon.species].dex} size={66} /></div>
+      <div className="flex items-center gap-3 pt-1"><EmeraldAnimSprite dex={monsters[mineMon.species].dex} size={72} /><div className="w-36 text-[12px]"><p>{monsters[mineMon.species].name} Lv.{mineMon.level}</p>{health(mineMon.hp, mineMon.maxHp)}<span className="font-mono text-[10px]">{mineMon.hp}/{mineMon.maxHp} HP</span></div></div>
+      <div aria-live="polite" className="min-h-14 border-y border-line py-1 text-[12px] leading-4 text-mute">{battle.log.slice(-3).map((line, i) => <p key={`${battle.turn}-${i}`}>{line}</p>)}</div>
+      {battle.winner ? <p className="pixel text-[15px]">{battle.winner === meId ? "Victory!" : "Your opponent won."}</p> : waiting ? <p className="pixel text-[13px]">Waiting for {theirs.name}…</p> : <div className="grid grid-cols-2 gap-1.5">
+        {[0, 1].map((slot) => <button key={slot} type="button" onClick={() => onChoice({ kind: "move", slot: slot as 0 | 1 })} className="pixel min-h-10 border border-line px-2 text-left text-[12px] hover:bg-raise">{moveName(mineMon.species, slot)}</button>)}
+        {mine.team.map((member, slot) => slot !== mine.active && member.hp > 0 && <button key={`switch-${slot}`} type="button" onClick={() => onChoice({ kind: "switch", slot })} className="pixel min-h-10 border border-line px-2 text-left text-[12px] hover:bg-raise">switch → {monsters[member.species].name}</button>)}
+      </div>}
+      {error && <p role="alert" className="text-[12px] text-red-400">{error}</p>}
+    </div>
+  </div>;
 }
 
 /** Moves the keyboard focus here, unless somebody is writing a message. */

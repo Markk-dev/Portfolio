@@ -16,6 +16,7 @@ export function eligibleLegend(i: number, team: number[], luck: number, x: numbe
     case 385: return place === "land" && x >= 39 && x <= 42 && y >= 10 && y <= 12 && team.filter((n) => monsters[n]?.rarity === 3).length >= 3;
     case 383: return true;
     case 380: return place === "land";
+    case 494: return place === "land" && x >= 38 && x <= 43 && y >= 22 && y <= 27;
     default: return false;
   }
 }
@@ -23,8 +24,8 @@ export function eligibleLegend(i: number, team: number[], luck: number, x: numbe
 export const legendaryCatch = (seen: number) => Math.min(0.35, 0.10 + Math.max(0, seen - 1) * 0.10);
 export function encounter(team: number[], steps: number, x: number, y: number, place: EncounterPlace, random = Math.random) {
   const eligible = legends.filter((i) => eligibleLegend(i, team, steps, x, y, place));
-  // Only one percent of successful searches can produce a legendary.
-  if (eligible.length && random() < 0.01) return eligible[Math.floor(random() * eligible.length)];
+  // A slight lift from one percent, while full luck and habitat rules still gate every sighting.
+  if (eligible.length && random() < 0.0125) return eligible[Math.floor(random() * eligible.length)];
   const luck = Math.min(1, Math.max(0, steps / LUCKY)), weights = oddsAt(luck);
   const pools = [0, 1, 2].map((r) => monsters.flatMap((m, i) => m.rarity === r && isWaterMon(m) === (place !== "land") ? [i] : []));
   const total = pools.reduce((n, p, r) => n + (p.length ? weights[r] : 0), 0);

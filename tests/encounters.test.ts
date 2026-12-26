@@ -21,6 +21,7 @@ test("legendary encounters require full luck and their own conditions", () => {
   assert.equal(eligibleLegend(mon(385), legends.slice(0, 2), LUCKY, 40, 11, "land"), false);
   assert.equal(eligibleLegend(mon(383), [], LUCKY, 20, 25, "land"), true);
   assert.equal(eligibleLegend(mon(383), [], 0, 20, 25, "land"), false);
+  assert.equal(eligibleLegend(mon(494), [], LUCKY, 40, 24, "land"), true);
 });
 
 test("special areas contain searchable tiles", () => {

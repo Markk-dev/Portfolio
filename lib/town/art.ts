@@ -35,6 +35,9 @@ export type Art = {
   cats: HTMLImageElement;
   monsters: HTMLImageElement;
   followers: HTMLImageElement;
+  victini: HTMLImageElement;
+  victiniShade: HTMLCanvasElement;
+  wild: Record<string, HTMLImageElement>;
   pokeball: HTMLImageElement;
   ground: HTMLCanvasElement;
   shade: HTMLCanvasElement;
@@ -44,7 +47,7 @@ export type Art = {
 };
 
 /** Bump this whenever sprite sheets change so browsers immediately pull fresh PNGs. */
-export const DRAWN = 21;
+export const DRAWN = 22;
 let ready: Promise<Art> | null = null;
 const animCache = new Map<number, LoadedEmeraldAnim>();
 const animPending = new Map<number, Promise<LoadedEmeraldAnim | null>>();
@@ -54,6 +57,8 @@ export function loadArt(): Promise<Art> {
   ready ??= Promise.all(
     [
       ...["tiles", "monsters", "followers", "pokeball", "walkers", "cats"].map((n) => image(`/town/${n}.png?v=${DRAWN}`)),
+      image(`/town/wild/victini.png?v=${DRAWN}`),
+      ...["pikachu", "treecko", "torchic", "mudkip"].map((n) => image(`/town/wild/${n}.png?v=${DRAWN}`)),
       ...BUILDING_NAMES.map((n) => image(`/town/buildings/${n}.png?v=${DRAWN}`)),
     ]
   ).then((sheets) => calmly(draw(sheets)));
@@ -104,14 +109,14 @@ export function onCard(src: HTMLCanvasElement) {
 }
 
 /** Everything the town draws for itself, in small steps. */
-function* draw([sheet, monsters, followers, pokeball, walkers, cats, ...buildings]: HTMLImageElement[]): Generator<void, Art> {
+function* draw([sheet, monsters, followers, pokeball, walkers, cats, victini, pikachu, treecko, torchic, mudkip, ...buildings]: HTMLImageElement[]): Generator<void, Art> {
   const tiles = yield* extend(sheet, buildings);
   Object.assign(at, places(sheet.height));
   const ground = yield* plant(tiles), shade = outline(followers);
   yield;
   const clear = clouds();
   yield;
-  return { tiles: onCard(tiles), walkers, cats, monsters, followers, pokeball, ground: onCard(ground), shade, clouds: clear, raw: { tiles, ground } };
+  return { tiles: onCard(tiles), walkers, cats, monsters, followers, victini, victiniShade: outline(victini), wild: { pikachu, treecko, torchic, mudkip }, pokeball, ground: onCard(ground), shade, clouds: clear, raw: { tiles, ground } };
 }
 
 /** The town floor with its lilies. */
@@ -180,6 +185,16 @@ export function beast(
 ) {
   const mon = monsters[n];
   if (!mon) return;
+  if (mon.dex === 494) {
+    const base = overworldSize(mon.height) * size;
+    g.save();
+    g.translate(x, y);
+    if (tilt) g.rotate(tilt);
+    if (dir === 2) g.scale(-1, 1);
+    g.drawImage(white ? art.victiniShade : art.victini, (Math.trunc(frame) & 3) * 32, 0, 32, 32, -base / 2, -base + 2 * size, base, base);
+    g.restore();
+    return;
+  }
   const src = white ? art.shade : art.followers;
   const f = ((Math.trunc(frame) % 4) + 4) % 4;
   const sx = (n % 8) * 192 + f * 48;

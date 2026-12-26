@@ -175,5 +175,4 @@ html:has(dialog.sheet[open]) { overflow: hidden; }
 
 /* Small screens keep chat controls below the town without a box outline. */
 .town-chat-field { background: transparent; }
-.town-chat-row > .town-chat-field { flex: 1 1 50%; }
-.town-chat-row > :last-child { flex: 1 1 50%; border-left: 1px solid var(--color-line); }
+.town-chat-row > .town-chat-field { flex: 1 1 auto; }

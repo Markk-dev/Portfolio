@@ -147,8 +147,14 @@ export const HIDEOUTS: readonly (readonly [number, number])[] = PATCHES.flatMap(
   const rim: [number, number][] = []; for (let j: number = y - 1; j <= y + h; j++) for (let i: number = x - 1; i <= x + w; i++) if (i > EDGE + 2 && i < W - EDGE - 3 && ground[j][i] === "." && !blocked(i, j) && !flowers.some(([a, b]) => a === i && b === j) && Object.values(STEP).some(([a, b]) => inTall(i + a, j + b))) rim.push([i, j]);
   rim.sort((a, b) => chance(a[0] + 7, a[1]) - chance(b[0] + 7, b[1])); const one = rim[0], two = rim.find(([i, j]) => Math.hypot(i - one[0], j - one[1]) > 3); return two ? [one, two] : [one];
 });
-/** Which of them hold one on this day, counted in days. Five at a time, and others tomorrow. */
-export const hiddenOn = (day: number): number[] => HIDEOUTS.map((_, i) => i).sort((a, b) => chance(a + 3, day) - chance(b + 3, day)).slice(0, 5);
+/** Pokéball spots include grass edges and a few walkable, partly submerged shallows. */
+export const BALL_SPOTS: readonly (readonly [number, number])[] = [
+  ...HIDEOUTS,
+  ...Array.from({ length: (H - 39) * (W - EDGE * 2) }, (_, n) => [EDGE + n % (W - EDGE * 2), 39 + Math.floor(n / (W - EDGE * 2))] as const)
+    .filter(([x, y], i) => i % 7 === 0 && inShore(x, y) && !blocked(x, y)).slice(0, 12),
+];
+/** Three visible finds at a time; occupied spots refill three minutes after pickup. */
+export const hiddenOn = (day: number): number[] => BALL_SPOTS.map((_, i) => i).sort((a, b) => chance(a + 3, day) - chance(b + 3, day)).slice(0, 3);
 
 /** The tile behind the truck, where everyone arrives. */
 export const ARRIVE = [27, 20] as const;

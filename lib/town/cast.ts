@@ -140,6 +140,7 @@ export const monsters: Monster[] = [
     [383, "Groudon", "GROUND", 70, 3.5, "heavy_stomp", "Raised the continents under a blazing sun."],
     [380, "Latias^", "DRAGON", 65, 1.4, "soar_glide", "Refracts light in its feathers to vanish from sight."],
     [385, "Jirachi^", "STEEL", 60, 0.3, "levitate", "Wakes once every thousand years to grant a wish."],
+    [494, "Victini", "FIRE", 60, 0.4, "bounce_hop", "Shares its boundless energy with brave friends."],
   ]),
 ];
 

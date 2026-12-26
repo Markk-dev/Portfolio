@@ -5,7 +5,7 @@ import { openLens } from "./lens";
 import { openMarker } from "./marker";
 import { openFarewell } from "./farewell";
 import { openShore, sinks } from "./shore";
-import { ARRIVE, CAVE, DOORS, EDGE, H, HANGOUTS, HIDEOUTS, STEP, TILE, W, blocked, clearLine, ground, hill, hiddenOn, inShore, inTall, inWater, lilies, NOOKS, nudge, perch, perched, pointClear, readable, route, routeFree, smoothWaypoints, stroll, things, type Dir } from "./map";
+import { ARRIVE, BALL_SPOTS, CAVE, DOORS, EDGE, H, HANGOUTS, STEP, TILE, W, blocked, clearLine, ground, hill, inShore, inTall, inWater, lilies, NOOKS, nudge, perch, perched, pointClear, readable, route, routeFree, smoothWaypoints, stroll, things, type Dir } from "./map";
 import {
   FLOWERS,
   at,
@@ -33,6 +33,8 @@ import {
 } from "./art";
 import { BAYER, CLOUDS, GREY } from "./ground";
 import { SEEN, type Player, type Wire } from "./wire";
+import { grow, startingLevel } from "./progression";
+import { openAmbient } from "./ambient";
 import { SNOW, type Festival } from "./calendar";
 import { outfit } from "./dress";
 import { gust, openLife } from "./life";
@@ -41,8 +43,8 @@ import { cats, drawn, outOn, walkers } from "./walkers";
 import { ROW, naps, picture, stay } from "./cats";
 
 /** "found" are the hidden Pokéballs already picked up on that day. */
-export type Save = { balls: number; team: number[]; luck: number; x: number; y: number; first: boolean; sightings?: Sightings; found: { day: number; at: number[] } };
-export const NEW: Save = { balls: BALLS, team: [], luck: 0, x: ARRIVE[0], y: ARRIVE[1] + 1, first: true, found: { day: 0, at: [] } };
+export type Save = { balls: number; team: number[]; levels: number[]; growth: number[]; luck: number; x: number; y: number; first: boolean; sightings?: Sightings; found: { day: number; at: number[] } };
+export const NEW: Save = { balls: BALLS, team: [], levels: [], growth: [], luck: 0, x: ARRIVE[0], y: ARRIVE[1] + 1, first: true, found: { day: 0, at: [] } };
 /** The most Pokéballs a bag holds. */
 export const BAG = 99;
 export type Meet = { monster: number; phase: "choose" | "throw" | "won" | "lost"; shakes: number };
@@ -57,6 +59,7 @@ type Hooks = {
   scene?: (s: "truck" | "town") => void;
   /** The visitor took a step or did something, so the others should hear of it. */
   stir?: () => void;
+  claimBall?: (spot: number, x: number, y: number) => Promise<boolean>;
 };
 
 const TREES = new Set(["spruce", "round", "slim", "palm"]);
@@ -125,14 +128,15 @@ const POP_IN = 300, POP_OUT = 220, NAME_FADE = 220, COME = 420; // milliseconds
 
 /** Runs the town on a canvas. Without a visitor it is a quiet view that drifts from place to place. */
 // Only the open sea is navigable by the visitor. Rivers and ponds remain closed.
-const surfTile = (x: number, y: number) => y >= 40 && x >= 3 && x < W - 3 && inWater(x, y);
+// Boarding starts on the first shallow tile, not only once the trainer reaches deep water.
+const surfTile = (x: number, y: number) => y >= 38 && x >= 3 && x < W - 3 && inWater(x, y);
 
 export function openTown(canvas: HTMLCanvasElement, art: Art, hooks: Hooks, visitor?: { name: string; face: number; save: Save; truck: boolean }) {
   const g = canvas.getContext("2d")!, dark = document.createElement("canvas"), d = dark.getContext("2d")!;
   let cachedLook = hooks.look(), lookAt = 0;
   const currentLook = () => { const now = performance.now(); if (now - lookAt > 1000) { cachedLook = hooks.look(); lookAt = now; } return cachedLook; };
-  let { day: today, snowmen } = cachedLook, worn = outfit(art, today, snowmen); const life = openLife(art), shore = openShore(), lens = openLens(art), marker = openMarker();
-  const save: Save = visitor ? { ...visitor.save, team: [...visitor.save.team] } : { ...NEW, team: [] };
+  let { day: today, snowmen } = cachedLook, worn = outfit(art, today, snowmen); const life = openLife(art), shore = openShore(), lens = openLens(art), marker = openMarker(), ambient = openAmbient(art);
+  const save: Save = visitor ? { ...visitor.save, team: [...visitor.save.team], levels: [...visitor.save.levels], growth: [...visitor.save.growth] } : { ...NEW, team: [], levels: [], growth: [] };
   if (blocked(save.x, save.y) && !(canSurf(save.team) && surfTile(save.x, save.y))) { save.x = NEW.x; save.y = NEW.y; }
   const me = visitor ? born("me", visitor.name, visitor.face, save.x, save.y) : null;
   if (me) {
@@ -159,6 +163,7 @@ export function openTown(canvas: HTMLCanvasElement, art: Art, hooks: Hooks, visi
   let scene: "truck" | "town" = visitor?.truck ? "truck" : "town", sceneAt = performance.now(), leaving = 0, arrive = 0, changed = -1e9;
   let held: Dir | null = null, run = false, turned = 0, goal: Spot | null = null, reading = false;
   let cheered: { slot: number; at: number } | null = null, relieved = 0;
+  let evolution: { slot: number; at: number } | null = null;
   let idleSince = performance.now(), pairTurn = 0, social: Social | null = null;
   let wild: Wild | null = null;
   let puffs: { x: number; y: number; at: number; seed: number }[] = [];
@@ -366,7 +371,19 @@ export function openTown(canvas: HTMLCanvasElement, art: Art, hooks: Hooks, visi
     s.dir = towards(s.x, s.y, x, y);
     if (s.dir === 1 || s.dir === 2) s.lookX = s.dir;
     s.fx = s.x; s.fy = s.y; s.x = x; s.y = y; s.t = 0; s.pace = pace; s.foot ^= 1; s.steps++;
-    if (s === me) { startleSocial(now); hooks.stir?.(); }
+    if (s === me) {
+      startleSocial(now); hooks.stir?.();
+      for (let i = 0; i < save.team.length; i++) {
+        const grown = grow(save.team[i], save.levels[i] ?? startingLevel(save.team[i]), save.growth[i] ?? 0);
+        save.team[i] = grown.species; save.levels[i] = grown.level; save.growth[i] = grown.progress;
+        if (grown.evolved) {
+          evolution = { slot: i, at: now }; cheered = { slot: i, at: now };
+          me.say = { text: `${monsters[grown.species].name} evolved!`, at: now };
+          social = null;
+        }
+        if (grown.evolved || grown.progress === 0) store();
+      }
+    }
     if (pace <= RUN && !inTall(prevX, prevY) && !inShore(prevX, prevY)) {
       const [dx, dy] = STEP[s.dir];
       dusts.push({ x: prevX * TILE + 8 - dx * 3, y: prevY * TILE + 13 - dy * 2, dx: -dx * 4, dy: -dy * 2, at: now });
@@ -378,15 +395,22 @@ export function openTown(canvas: HTMLCanvasElement, art: Art, hooks: Hooks, visi
     if (inShore(s.x, s.y)) ripples.push({ x: s.x * TILE + 8, y: s.y * TILE + 13, at: now, splash: s.pace <= RUN });
   };
   /* ── Pokéballs somebody dropped beside the tall grass ── */
-  let hidden: number[] = [], hiddenDay = -1, gains: { x: number; y: number; at: number }[] = [];
-  /** Works out what lies where, once a day. */
-  const scatter = () => { const day = dayOf(townTime()); if (day === hiddenDay) return; hiddenDay = day; if (save.found.day !== day) save.found = { day, at: [] }; hidden = me ? hiddenOn(day).filter((i) => !save.found.at.includes(i) && !blocked(...HIDEOUTS[i])) : []; };
+  let hidden: number[] = [], gains: { x: number; y: number; at: number }[] = [];
+  const pendingBalls = new Set<number>();
   const pickUp = (x: number, y: number, now: number) => {
-    const i = hidden.find((n) => HIDEOUTS[n][0] === x && HIDEOUTS[n][1] === y); if (i === undefined || !me) return false;
-    hidden = hidden.filter((n) => n !== i); save.found = { day: hiddenDay, at: [...save.found.at, i] }; save.balls = Math.min(BAG, save.balls + 1); gains.push({ x: x * TILE + 8, y: y * TILE + 8, at: now });
-    me.say = { text: hidden.length ? "A hidden Pokéball!" : "That was the last one today!", at: now }; idleSince = now; store(); return true;
+    const i = hidden.find((n) => BALL_SPOTS[n][0] === x && BALL_SPOTS[n][1] === y); if (i === undefined || !me || pendingBalls.has(i)) return false;
+    hidden = hidden.filter((n) => n !== i); pendingBalls.add(i);
+    void hooks.claimBall?.(i, x, y).then((claimed) => {
+      pendingBalls.delete(i);
+      if (!claimed || !me) return;
+      save.balls = Math.min(BAG, save.balls + 1);
+      gains.push({ x: x * TILE + 8, y: y * TILE + 8, at: performance.now() });
+      me.say = { text: "A hidden Pokéball!", at: performance.now() };
+      idleSince = performance.now(); store();
+    });
+    return true;
   };
-  const store = () => { if (me) { save.x = me.x; save.y = me.y; hooks.save?.({ ...save, team: [...save.team] }); } };
+  const store = () => { if (me) { save.x = me.x; save.y = me.y; hooks.save?.({ ...save, team: [...save.team], levels: [...save.levels], growth: [...save.growth] }); } };
   const busy = () => Boolean(wild) || reading || scene !== "town" || arrive > 0;
 
   const mateSpots = (s: Someone, now = performance.now()): { slot: number; x: number; y: number; tileX: number; tileY: number }[] => {
@@ -449,6 +473,7 @@ export function openTown(canvas: HTMLCanvasElement, art: Art, hooks: Hooks, visi
     } else if (wild.phase === "shake") {
       if (wild.win) {
         save.team.push(wild.monster);
+        save.levels.push(startingLevel(wild.monster)); save.growth.push(0);
         // Spawn newly caught Pokémon right at its catch spot so it naturally walks/glides into formation behind you!
         me.mates[save.team.length - 1] = { x: wild.x * TILE + 8, y: wild.y * TILE + 14, vx: 0, vy: 0, phase: 0, moving: 0, lastFx: now, lastWake: now, lastFlap: now, wake: [], path: [], pathGoal: "", pathAt: 0, back: 0, lx: 0, ly: 0 };
         save.luck = 0; store();
@@ -465,10 +490,20 @@ export function openTown(canvas: HTMLCanvasElement, art: Art, hooks: Hooks, visi
   };
 
   /* ── moving ── */
+  const inviteAmbient = (x: number, y: number, now: number) => {
+    if (!me || save.team.length >= TEAM) return false;
+    const species = ambient.invite(x, y, now);
+    if (species < 0) return false;
+    save.team.push(species); save.levels.push(startingLevel(species)); save.growth.push(0);
+    evolution = { slot: save.team.length - 1, at: now };
+    me.say = { text: `${monsters[species].name} joined you!`, at: now };
+    store(); return true;
+  };
   const act = (now = performance.now()) => {
     if (!me || busy() || me.t < 1) return;
     startleSocial(now);
     const [dx, dy] = STEP[me.dir], x = me.x + dx, y = me.y + dy, friend = locals.find((l) => !l.inside && l.x === x && l.y === y), id = friend?.id ?? readable.get(`${x},${y}`);
+    if (inviteAmbient(x * TILE + 8, y * TILE + 12, now)) return;
     if (friend) { friend.dir = towards(friend.x, friend.y, me.x, me.y); if (friend.dir === 1 || friend.dir === 2) friend.lookX = friend.dir; friend.alert = now; friend.rest = 6000; if (friend.cat !== undefined) friend.settled = now + 5000; }
     if (id && hooks.read) { reading = true; goal = null; hooks.read(id); return; }
     const partner = mateSpots(me, now).find((m) => {
@@ -799,7 +834,7 @@ export function openTown(canvas: HTMLCanvasElement, art: Art, hooks: Hooks, visi
     const o = acting && s.t === 1 && a
       ? pose(a.motion, q, s.dir)
       : { x: 0, y: sprintBob, dir: s.dir, alpha: 1, tall: 1, frame: s.t < 0.62 ? (s.foot ? 0 : 2) : 1 };
-    const surfing = s === me && surfTile(s.x, s.y);
+    const surfing = canSurf(s.team) && surfTile(s.x, s.y);
     const inShallows = sinks(p.x + 8, p.y + 15, 24) > 0;
     // A slow, small drift while resting in water. Walking and poses keep their own motion.
     const drifting = (surfing || inShallows) && s.t === 1 && !acting && shock >= 260;
@@ -808,10 +843,10 @@ export function openTown(canvas: HTMLCanvasElement, art: Art, hooks: Hooks, visi
     const swayY = drifting ? Math.sin(wave * 2) * 0.35 : 0;
     const x = snap(p.x + o.x + swayX), y = snap(p.y - 2 + o.y + hop + swayY);
     if (s === me && surfing !== surfOn) { surfOn = surfing; surfAt = now; }
-    const surfQ = clamp((now - surfAt) / 550, 0, 1);
+    const surfQ = s === me ? clamp((now - surfAt) / 550, 0, 1) : 1;
     if (seen === 1 && !surfing && !sinks(p.x + 8, p.y + 15, 24)) shadow(g, x + 8, snap(p.y) + 12, s.id === "post" && (o.dir === 1 || o.dir === 2) ? 21 : 13);
-    if (s === me && (surfing || surfQ < 1)) {
-      const water = save.team.find((i) => isWaterMon(monsters[i]));
+    if (surfing || (s === me && surfQ < 1)) {
+      const water = s.team.find((i) => isWaterMon(monsters[i]));
       const boardAlpha = surfing ? surfQ : 1 - surfQ;
       // The trainer's feet and the board share the same ground anchor.
       if (water !== undefined && boardAlpha > 0) board(snap(p.x + swayX) + 8, snap(p.y + swayY) + 11, o.dir, now, boardAlpha);
@@ -1471,7 +1506,10 @@ export function openTown(canvas: HTMLCanvasElement, art: Art, hooks: Hooks, visi
     }
     for (const [x, y, k] of FLOWERS) if (sees(x * TILE, y * TILE, 16, 16)) g.drawImage(art.tiles, at.flower[0] + (Math.floor(now / 260 + x) % 5) * 16, at.flower[1] + k * 16, 16, 16, x * TILE, y * TILE, 16, 16);
     // the hidden Pokéballs, half covered by a tuft of their own
-    scatter(); for (const i of hidden) { const [x, y] = HIDEOUTS[i]; if (!sees(x * TILE, y * TILE, 16, 16)) continue; shadow(g, x * TILE + 8, y * TILE + 13, 11); pokeball(g, art, 0, x * TILE + 8, y * TILE + 7, 11); grass(g, art, x, y, wind(x, y, now), true); }
+    for (const i of hidden) { const [x, y] = BALL_SPOTS[i]; if (!sees(x * TILE, y * TILE, 16, 16)) continue;
+      if (inShore(x, y)) { waterRipple(g, x * TILE + 8, y * TILE + 11, ((now + i * 91) % 1600) / 1600, false); g.save(); g.beginPath(); g.rect(x * TILE, y * TILE, TILE, 9); g.clip(); pokeball(g, art, 0, x * TILE + 8, y * TILE + 9, 11); g.restore(); }
+      else { shadow(g, x * TILE + 8, y * TILE + 13, 11); pokeball(g, art, 0, x * TILE + 8, y * TILE + 7, 11); grass(g, art, x, y, wind(x, y, now), true); }
+    }
     for (const [i, [x, y]] of lilies.entries()) if (Math.sin(now / 1400 + i * 2) > 0.7) { g.fillStyle = "rgb(240 240 244 / .5)"; g.fillRect(x * TILE - 9, y * TILE + 3, 7, 1); g.fillRect(x * TILE - 5, y * TILE + 5, 4, 1); }
 
     // Expanding pixel water ripple rings when wading through the shallow shoreline
@@ -1505,6 +1543,7 @@ export function openTown(canvas: HTMLCanvasElement, art: Art, hooks: Hooks, visi
     }
 
     marker.draw(g, now);
+    ambient.draw(g, now, (x, y) => sees(x - 16, y - 30, 32, 32));
     const list: Item[] = [];
     for (const t of standing) {
       const a = at[t.art], x = Math.round(t.x - a[2] / 2), y = t.y - a[3];
@@ -1545,9 +1584,17 @@ export function openTown(canvas: HTMLCanvasElement, art: Art, hooks: Hooks, visi
     else { const ox = Math.floor(now / 90) % CLOUDS, oy = Math.floor(now / 260) % CLOUDS; for (let y = Math.floor((camY - oy) / CLOUDS) * CLOUDS + oy; y < camY + vh; y += CLOUDS) for (let x = Math.floor((camX - ox) / CLOUDS) * CLOUDS + ox; x < camX + vw; x += CLOUDS) g.drawImage(art.clouds, x, y); }
     worn.lit(g, now, look.night); life.after(g, now, view, look.night, today, look.shells);
 
-    for (const i of hidden) { const [x, y] = HIDEOUTS[i], q = (now / 2600 + i * 0.37) % 1; if (q < 0.16) sparkStar(g, x * TILE + 11, y * TILE + 4, q < 0.05 || q > 0.11 ? 1 : 2); }
+    for (const i of hidden) { const [x, y] = BALL_SPOTS[i], q = (now / 2600 + i * 0.37) % 1; if (q < 0.16) sparkStar(g, x * TILE + 11, y * TILE + 4, q < 0.05 || q > 0.11 ? 1 : 2); }
     gains = gains.filter((p) => now - p.at < 760);
     for (const p of gains) { const q = (now - p.at) / 760, up = Math.sin(Math.min(1, q * 1.25) * Math.PI * 0.5) * 22; g.globalAlpha = q > 0.75 ? (1 - q) * 4 : 1; pokeball(g, art, Math.floor(q * 12) % 4, p.x, p.y - 8 - up, 13); for (let i = 0; i < 4; i++) { const a = i * (Math.PI / 2) + 0.8, r = 6 + q * 12; sparkStar(g, p.x + Math.cos(a) * r, p.y - 8 - up + Math.sin(a) * r, q < 0.5 ? 2 : 1); } g.globalAlpha = 1; }
+    if (evolution && me && now - evolution.at < 2100) {
+      const pos = mateSpots(me, now).find((m) => m.slot === evolution!.slot);
+      if (pos) for (let i = 0; i < 12; i++) {
+        const q = (now - evolution.at) / 2100, a = i * Math.PI / 6 + q * Math.PI * 3;
+        const radius = 5 + 23 * Math.sin(q * Math.PI);
+        sparkStar(g, pos.x + Math.cos(a) * radius, pos.y - 17 + Math.sin(a) * radius, q < 0.55 ? 2 : 1);
+      }
+    }
 
     for (const s of everyone) {
       const p = place(s), q = (now - s.act) / ACT, a = doing(s), shock = now - s.alert, x = Math.round(p.x + 1), y = Math.round(p.y - head(s) - 10);
@@ -1576,6 +1623,18 @@ export function openTown(canvas: HTMLCanvasElement, art: Art, hooks: Hooks, visi
       if (s.tag) { g.globalAlpha = kept(x, y) * s.tag; words(s.name, x, y - 7 * dpr, false); g.globalAlpha = 1; }
       if (pop) words(s.puff!.text, x, y - 4 * dpr, true, pop);
     }
+    for (const offer of ambient.offers(now)) {
+      const x = (offer.x - camX) * scale, y = (offer.y - camY) * scale;
+      if (x >= 0 && x <= canvas.width && y >= 0 && y <= canvas.height) words(`${offer.name}: take me?`, x, y - 12 * (canvas.width / Math.max(1, canvas.clientWidth)), true);
+    }
+    // A distant visitor's new message points toward their place in the town.
+    if (me) for (const s of [...others.values()].filter((p) => p.say && now - p.say.at < SAY).sort((a, b) => b.say!.at - a.say!.at).slice(0, 2)) {
+      const p = place(s), x = (p.x + 8 - camX) * scale, y = (p.y - head(s) - camY) * scale;
+      if (x >= 0 && x <= canvas.width && y >= 0 && y <= canvas.height) continue;
+      const dpr = canvas.width / Math.max(1, canvas.clientWidth);
+      const arrow = Math.abs(x - canvas.width / 2) > Math.abs(y - canvas.height / 2) ? (x < 0 ? "←" : "→") : (y < 0 ? "↑" : "↓");
+      words(`${arrow} ${s.name}: ${s.say!.text}`, clamp(x, 100 * dpr, canvas.width - 100 * dpr), clamp(y, 90 * dpr, canvas.height - 20 * dpr), true);
+    }
     drawn = now;
     const fade = 1 - (now - sceneAt) / 900; if (fade > 0 && visitor) { g.globalAlpha = smooth(fade); g.fillStyle = look.bg; g.fillRect(0, 0, canvas.width, canvas.height); g.globalAlpha = 1; }
   };
@@ -1587,7 +1646,7 @@ export function openTown(canvas: HTMLCanvasElement, art: Art, hooks: Hooks, visi
     if (!visitor && now - last < 32) return;
     const dt = Math.min(80, now - (last || now)); last = now;
     if (scene === "town") {
-      steer(dt, now); hunt(now); tickSocial(now);
+      steer(dt, now); hunt(now); tickSocial(now); ambient.update(me, now);
       const room = wild && wild.phase !== "shock" ? 24 : 0;
       dip += (room - dip) * (1 - Math.exp(-dt / 170));
       if (Math.abs(room - dip) < 0.1) dip = room;
@@ -1605,7 +1664,7 @@ export function openTown(canvas: HTMLCanvasElement, art: Art, hooks: Hooks, visi
     resize: (across?: number) => { resize(across); if (last && !stopped) draw_(performance.now()); }, // drawn at once, so there is never an empty frame
     /** How many pixels at the foot of the picture the form in the truck covers. The truck stays in what is left. */
     under: (px: number) => { under = px; },
-    stop: () => { stopped = true; cancelAnimationFrame(frame); if (scene === "town" && !arrive) store(); },
+    stop: () => { stopped = true; cancelAnimationFrame(frame); ambient.stop(); if (scene === "town" && !arrive) store(); },
     press: (dir: Dir | null) => { held = dir; if (dir !== null) startleSocial(performance.now()); },
     run: (on: boolean) => { run = on; },
     act: () => act(),
@@ -1617,12 +1676,14 @@ export function openTown(canvas: HTMLCanvasElement, art: Art, hooks: Hooks, visi
       me.act = performance.now();
       store();
     },
+    ballSpots(spots: number[]) { hidden = spots.filter((i) => Number.isInteger(i) && BALL_SPOTS[i] && !pendingBalls.has(i)); },
     tap(clientX: number, clientY: number) {
       if (!me || busy()) return;
       const now = performance.now();
       const b = canvas.getBoundingClientRect();
       const wx = ((clientX - b.left) / b.width) * vw + camX;
       const wy = ((clientY - b.top) / b.height) * vh + camY;
+      if (inviteAmbient(wx, wy, now)) return;
       const partner = mateSpots(me, now).find((m) => {
         const sz = overworldSize(monsters[me.team[m.slot]].height);
         return Math.hypot(wx - m.x, wy - (m.y - sz * 0.45)) < Math.max(13, sz * 0.52);
@@ -1665,7 +1726,7 @@ export function openTown(canvas: HTMLCanvasElement, art: Art, hooks: Hooks, visi
       if (!me || wild) return false;
       if (surfTile(me.x, me.y) && !canSurf(save.team.filter((_, slot) => slot !== i))) return false;
       if (me.mates[i]) sendOff(save.team[i], me.mates[i], me);
-      save.team.splice(i, 1); me.mates.splice(i, 1); social = null; store(); return true;
+      save.team.splice(i, 1); save.levels.splice(i, 1); save.growth.splice(i, 1); me.mates.splice(i, 1); social = null; store(); return true;
     },
     hear(players: Player[]) {
       const here = new Set(players.map((p) => p.id)), now = performance.now();
