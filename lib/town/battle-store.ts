@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { hasRedis, withRedis } from "../redis";
 import type { Trainer } from "./battle";
-import { change, emptyRoom, status, type BattleStatus, type RequestAction, type Room } from "./battle-room";
+import { RECEIPT_TTL_SECONDS, change, emptyRoom, status, type BattleStatus, type RequestAction, type Room } from "./battle-room";
 
 const KEY = `${process.env.NODE_ENV === "production" ? "portfolio" : "portfolio-dev"}:town:battles:v2`;
 const LOCK = `${KEY}:lock`;
@@ -26,7 +26,7 @@ export async function writeBattle(me: Trainer, req: RequestAction): Promise<Batt
   try {
     const raw = await withRedis((r) => r.get(KEY)), room = raw ? JSON.parse(raw) as Room : emptyRoom();
     const result = change(room, me, req);
-    const keep = Object.values(room.gifts).some(g => g.accepted) ? 30 * 86400 : 3600;
+    const keep = Object.values(room.gifts).some(g => g.accepted) ? RECEIPT_TTL_SECONDS : 3600;
     const saved = await withRedis((r) => r.eval(
       "if redis.call('GET', KEYS[1]) ~= ARGV[1] then return 0 end redis.call('SET', KEYS[2], ARGV[2], 'EX', ARGV[3]) return 1",
       { keys: [LOCK, KEY], arguments: [token, JSON.stringify(room), String(keep)] }));

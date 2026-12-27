@@ -1,4 +1,4 @@
-import { canSurf, captureOdds, encounter, type Sightings } from "./encounters";
+import { canSurf, captureOdds, encounter, isLegendaryDay, type Sightings } from "./encounters";
 import { carrierFor, surfaceAnchor } from "./carry";
 import { BALLS, FIND, FIRST, LUCKY, TEAM, actFor, folk, isWaterMon, luckOf, monsters, overworldSize } from "./cast";
 import { openLens } from "./lens";
@@ -434,8 +434,8 @@ export function openTown(canvas: HTMLCanvasElement, art: Art, hooks: Hooks, visi
     const surfing = surfTile(me.x, me.y);
     const onGrass = inTall(me.x, me.y);
     const openGround = !onShore && !onGrass && !surfing;
-    // Groudon can appear on any walkable ground once luck is full.
-    if (openGround && save.luck < LUCKY) return;
+    // Groudon can appear on any walkable ground once luck is full (or anytime on Legendary Day).
+    if (openGround && !isLegendaryDay() && save.luck < LUCKY) return;
     if (!openGround) save.luck++;
     // Shore cove is smaller than all grass patches combined, so give shore searches a friendly encounter rate
     const rate = openGround ? FIND * 0.01 : save.first ? FIRST : (onShore || surfing) ? FIND * 1.6 : FIND;
@@ -1734,17 +1734,18 @@ export function openTown(canvas: HTMLCanvasElement, art: Art, hooks: Hooks, visi
       if (active && me) { goal = null; held = null; run = false; me.queue = []; }
     },
     giftPartner(slot: number) {
-      if (!me || wild || inBattle || (surfTile(me.x, me.y) && !canSurf(save.team.filter((_, i) => i !== slot)))) return null;
+      if (!me || wild || inBattle || (surfTile(me.x, me.y) && canSurf(save.team) && !canSurf(save.team.filter((_, i) => i !== slot)))) return null;
       store(); // Include any steps since the last periodic save.
       return partnerAt(save, slot, save.growth[slot]);
     },
-    deliver(gift: Gift, you: string) {
-      if (!me || wild) return false;
-      if (save.lastGift === gift.id) return true;
+    deliver(gift: Gift, you: string): string | null {
+      if (save.lastGift === gift.id) return null;
+      if (!me || wild) return "Finish your encounter to receive your gift.";
       const next = deliveredParty(save, gift, you);
-      if (!next || (surfTile(me.x, me.y) && !canSurf(next.team))) return false;
+      if (!next) return gift.to === you ? "Make room in your party to receive your gift." : "Your party changed. Reopen town to retry the gift.";
+      if (surfTile(me.x, me.y) && canSurf(save.team) && !canSurf(next.team)) return "Return to shore to finish giving your surfing partner.";
       const persisted = { ...save, ...next, x: me.x, y: me.y };
-      if (hooks.save?.(persisted, true) !== true) return false;
+      if (hooks.save?.(persisted, true) !== true) return "Gift pending. Allow browser storage to save your party.";
       social = null; evolution = null; cheered = null;
       if (gift.from === you) {
         if (me.mates[gift.slot]) sendOff(gift.species, me.mates[gift.slot], me);
@@ -1756,7 +1757,7 @@ export function openTown(canvas: HTMLCanvasElement, art: Art, hooks: Hooks, visi
       save.team = me.team = [...next.team];
       save.levels = [...next.levels]; save.growth = [...next.growth]; save.lastGift = gift.id;
       hooks.stir?.();
-      return true;
+      return null;
     },
     letGo(i: number) {
       if (!me || wild || choosingGift) return false;

@@ -87,7 +87,8 @@ export function Town({ messages, spoken, focus, onTalk, onScene, onSaid }: { mes
   const fighting = Boolean(battleStatus?.battle);
   const invitation = battleStatus?.offer;
   const gift = battleStatus?.gift;
-  const gifting = Boolean(!fighting && !invitation && !meet && !talk && !wardrobe && !deliveryBlocked && (gift || (giving && slot !== null)));
+  const delivered = gift?.accepted && save.lastGift === gift.id;
+  const gifting = Boolean(!fighting && !invitation && !meet && !talk && !wardrobe && !deliveryBlocked && !delivered && (gift || (giving && slot !== null)));
   useEffect(() => { town.current?.holdParty(gifting); }, [gifting, scene]);
   useEffect(() => {
     setDeliveryBlocked("");
@@ -97,8 +98,9 @@ export function Town({ messages, spoken, focus, onTalk, onScene, onSaid }: { mes
     // Unacknowledged receipts are retried on each poll, including after a reload.
     if (!gift?.accepted || !battleStatus || !town.current || meet || scene !== "town") return;
     const sending = gift.from === battleStatus.you;
-    if (!town.current.deliver(gift, battleStatus.you)) {
-      setDeliveryBlocked(!sending && save.team.length >= TEAM ? "Make room in your party to receive your gift." : "Gift pending. Check browser storage and return to shore.");
+    const issue = town.current.deliver(gift, battleStatus.you);
+    if (issue) {
+      setDeliveryBlocked(issue);
       return;
     }
     setDeliveryBlocked("");
@@ -224,6 +226,11 @@ export function Town({ messages, spoken, focus, onTalk, onScene, onSaid }: { mes
   const endTalk = useCallback(() => { setTalk(null); town.current?.done(); take(box.current); }, []);
   const next = useCallback(() => { if (talk && talk.page < talk.talk.pages.length - 1) setTalk({ ...talk, page: talk.page + 1 }); else endTalk(); }, [talk, endTalk]);
   useEffect(() => { if (!meet) take(box.current); }, [meet === null]); // eslint-disable-line react-hooks/exhaustive-deps
+  const wasGifting = useRef(false);
+  useEffect(() => {
+    if (wasGifting.current && !gifting && slot === null && !fighting && !invitation) take(box.current);
+    wasGifting.current = gifting;
+  }, [gifting, slot, fighting, invitation]);
 
   // the newest key held wins, so changing direction feels immediate
   const down = useRef<string[]>([]);
@@ -473,7 +480,7 @@ export function Town({ messages, spoken, focus, onTalk, onScene, onSaid }: { mes
           reply={action => void battleAction(action)}
         />
       )}
-      {inTown && !fighting && !gifting && !open && (battleError || notice || deliveryBlocked || giftNotice || battleStatus?.outgoing) && (
+      {inTown && !open && (battleError || notice || deliveryBlocked || giftNotice || battleStatus?.outgoing) && (
         <div role="status" className="absolute bottom-10 inset-x-2 z-20 flex items-center justify-between gap-2 bg-bg/95 px-3 py-2 font-mono text-[12px] text-ink">
           {battleError || notice || deliveryBlocked || giftNotice || <span>Waiting for {battleStatus?.outgoing?.name}… {remaining}s</span>}
           {battleStatus?.outgoing && <button type="button" className="pixel p-1 text-mute hover:text-ink" disabled={posting} onClick={() => void battleAction("cancel")}>cancel</button>}

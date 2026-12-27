@@ -5,6 +5,7 @@ import { TEAM, monsters } from "./cast.ts";
 import { partnerAt, type Gift } from "./gifts.ts";
 
 const REPLY_WINDOW = 30_000;
+export const RECEIPT_TTL_SECONDS = 30 * 86400;
 type Opponent = { id: string; name: string; t: number[]; p: number[] };
 type Offer = { id: string; from: Trainer; to: string; name: string; until: number; terrain: Battle["terrain"] };
 type Notice = { id: string; text: string; at: number };
@@ -46,6 +47,7 @@ function endGift(room: Room, gift: Gift, text: string, at: number) {
 function clean(room: Room, now: number) {
   room.gifts ??= {}; // Existing rooms may predate gifting.
   for (const [id, gift] of Object.entries(room.gifts)) {
+    if (gift.accepted && now >= gift.until + RECEIPT_TTL_SECONDS * 1000) delete room.gifts[id];
     if (!gift.accepted && id === gift.from && now >= gift.until)
       endGift(room, gift, gift.recipient + " didn’t accept in time.", gift.until);
   }

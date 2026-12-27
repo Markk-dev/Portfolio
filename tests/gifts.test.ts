@@ -21,7 +21,7 @@ test("an accepted gift moves only the selected copy, with its level and progress
   assert.throws(() => change(room, b, { action: "cancelGift", id: offer.id }, 3), /sender/);
   const gift = change(room, b, take, 4).gift!;
   assert.ok(gift.accepted);
-  assert.deepEqual(change(room, a, {action: "cancelGift", id: gift.id}, 5).gift, gift);
+  assert.deepEqual(change(room, a, { action: "cancelGift", id: gift.id }, 5).gift, gift);
   const afterA = deliveredParty(a, gift, a.id)!;
   const afterB = deliveredParty(b, gift, b.id)!;
   assert.deepEqual(afterA, { team: [0, 1], levels: [5, 21], growth: [0, 9], lastGift: gift.id });
@@ -50,7 +50,7 @@ test("declined, cancelled, expired and disconnected gifts leave both parties int
   assert.throws(() => change(room, b, { action: "takeGift", id: expired.id, present: a.team }, 30006), /no longer/);
   assert.match(status(room, a.id, 30007).notice!.text, /in time/);
   const left = change(room, a, give, 30008).gift!;
-  assert.equal(change(room, b, {action: "takeGift", id: left.id, present: null}, 30009).gift, null);
+  assert.equal(change(room, b, { action: "takeGift", id: left.id, present: null }, 30009).gift, null);
   assert.deepEqual(room.gifts, {});
 });
 
