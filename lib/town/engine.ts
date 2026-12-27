@@ -1,4 +1,4 @@
-import { canSurf, captureOdds, encounter, isLegendaryDay, type Sightings } from "./encounters";
+import { canSurf, captureOdds, encounter, type Sightings } from "./encounters";
 import { carrierFor, surfaceAnchor } from "./carry";
 import { BALLS, FIND, FIRST, LUCKY, TEAM, actFor, folk, isWaterMon, luckOf, monsters, overworldSize } from "./cast";
 import { openLens } from "./lens";
@@ -329,7 +329,8 @@ export function openTown(canvas: HTMLCanvasElement, art: Art, hooks: Hooks, visi
       if (blocked(tileX, tileY)) { mx = pA.x; my = pA.y; }
       const leftIsA = pA.x <= pB.x;
       // Space interacting pairs cleanly based on their real Pokédex sizes so giants never overlap!
-      const szA = overworldSize(monsters[me.team[a]].height), szB = overworldSize(monsters[me.team[b]].height);
+      const monA = monsters[me.team[a]], monB = monsters[me.team[b]];
+      const szA = overworldSize(monA.height, monA.dex), szB = overworldSize(monB.height, monB.dex);
       const halfGap = Math.max(9, Math.round((szA + szB) * 0.28 + 3));
       social = {
         phase: "gather",
@@ -434,8 +435,8 @@ export function openTown(canvas: HTMLCanvasElement, art: Art, hooks: Hooks, visi
     const surfing = surfTile(me.x, me.y);
     const onGrass = inTall(me.x, me.y);
     const openGround = !onShore && !onGrass && !surfing;
-    // Groudon can appear on any walkable ground once luck is full (or anytime on Legendary Day).
-    if (openGround && !isLegendaryDay() && save.luck < LUCKY) return;
+    // Groudon can appear on any walkable ground once luck is full.
+    if (openGround && save.luck < LUCKY) return;
     if (!openGround) save.luck++;
     // Shore cove is smaller than all grass patches combined, so give shore searches a friendly encounter rate
     const rate = openGround ? FIND * 0.01 : save.first ? FIRST : (onShore || surfing) ? FIND * 1.6 : FIND;
@@ -510,7 +511,8 @@ export function openTown(canvas: HTMLCanvasElement, art: Art, hooks: Hooks, visi
     if (friend) { friend.dir = towards(friend.x, friend.y, me.x, me.y); if (friend.dir === 1 || friend.dir === 2) friend.lookX = friend.dir; friend.alert = now; friend.rest = 6000; if (friend.cat !== undefined) friend.settled = now + 5000; }
     if (id && hooks.read) { reading = true; goal = null; hooks.read(id); return; }
     const partner = mateSpots(me, now).find((m) => {
-      const sz = overworldSize(monsters[me.team[m.slot]].height);
+      const mon = monsters[me.team[m.slot]];
+      const sz = overworldSize(mon.height, mon.dex);
       return Math.hypot(m.x - (x * TILE + 8), m.y - (y * TILE + 12)) < Math.max(14, sz * 0.55);
     });
     if (partner && hooks.pet) {
@@ -647,7 +649,7 @@ export function openTown(canvas: HTMLCanvasElement, art: Art, hooks: Hooks, visi
     s.team.forEach((m, i) => {
       const mon = monsters[m];
       if (!mon) { targets.push({ tx: px, ty: py, side: 1, sz: 18, flies: false, airLag: 240, shut: landShut }); return; }
-      const sz = overworldSize(mon.height);
+      const sz = overworldSize(mon.height, mon.dex);
       if (mon.flies) {
         const side = fIdx % 2 === 0 ? 1 : -1;
         const tier = Math.floor(fIdx / 2);
@@ -697,7 +699,8 @@ export function openTown(canvas: HTMLCanvasElement, art: Art, hooks: Hooks, visi
         st.y += (carrier.y + 0.5 - st.y) * pull;
         st.vx = (st.x - oldX) * invDt; st.vy = (st.y - oldY) * invDt;
         st.carry = Math.min(1, (st.carry ?? 0) + dt / 300);
-        st.carryLift = overworldSize(monsters[s.team[carrierIndex]].height) * 0.58;
+        const carrierMon = monsters[s.team[carrierIndex]];
+        st.carryLift = overworldSize(carrierMon.height, carrierMon.dex) * 0.58;
         st.moving = 0; st.path = [];
         return;
       }
@@ -869,7 +872,7 @@ export function openTown(canvas: HTMLCanvasElement, art: Art, hooks: Hooks, visi
       const mon = monsters[m];
       if (!mon) return;
       const flies = mon.flies;
-      const sz = overworldSize(mon.height);
+      const sz = overworldSize(mon.height, mon.dex);
       const shadeW = Math.max(8, Math.round(sz * 0.56));
       const bubbleOff = Math.round(sz * 0.92 + 7);
       const isCheered = s === me && cheered?.slot === i && now - cheered.at < 1200;
@@ -1562,7 +1565,7 @@ export function openTown(canvas: HTMLCanvasElement, art: Art, hooks: Hooks, visi
     for (const s of everyone) { const p = place(s); if (!sees(p.x - 60, p.y - 60, 136, 136)) continue; list.push({ y: p.y + 16 + (s === me ? 0.5 : 0), draw: () => { const l = s as Partial<Local>, seen = s.left ? clamp(1 - (now - s.left) / COME, 0, 1) : s.met ? clamp((now - s.met) / COME, 0, 1) : l.inside ? 1 - (now - l.inside) / DOORWAY : l.came ? clamp((now - l.came) / DOORWAY, 0, 1) : 1; stand(s, now, seen); } }); mates(s, now, list); }
     if (wild) { const w = wild; list.push({ y: w.y * TILE + 15.8, draw: () => found(w, now) }); }
     for (const l of farewell.now(now)) list.push({ y: l.y, draw: () => {
-      const sz = overworldSize(monsters[l.monster].height), body = () => beast(g, art, l.monster, l.dir, l.frame, snap(l.x), snap(l.y - l.high), 1);
+      const lMon = monsters[l.monster], sz = overworldSize(lMon.height, lMon.dex), body = () => beast(g, art, l.monster, l.dir, l.frame, snap(l.x), snap(l.y - l.high), 1);
       g.globalAlpha = l.alpha; if (l.flies || !sinks(l.x, l.y, sz)) shadow(g, snap(l.x), snap(l.y) - 2, Math.max(7, Math.round(sz * 0.56 - l.high * 0.1))); if (l.flies) body(); else wade(l.x, l.y, sz, now, body); g.globalAlpha = 1;
     } });
     const view = { x: camX, y: camY, w: vw, h: vh };
@@ -1692,7 +1695,8 @@ export function openTown(canvas: HTMLCanvasElement, art: Art, hooks: Hooks, visi
       const wy = ((clientY - b.top) / b.height) * vh + camY;
       if (inviteAmbient(wx, wy, now)) return;
       const partner = mateSpots(me, now).find((m) => {
-        const sz = overworldSize(monsters[me.team[m.slot]].height);
+        const mon = monsters[me.team[m.slot]];
+      const sz = overworldSize(mon.height, mon.dex);
         return Math.hypot(wx - m.x, wy - (m.y - sz * 0.45)) < Math.max(13, sz * 0.52);
       });
       if (partner && hooks.pet) {

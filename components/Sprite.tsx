@@ -51,7 +51,25 @@ const portrait = (src: string, i: number, across: number, size: number): React.C
 
 /** A Pokémon Emerald 32x32 party icon from monsters.png (8x5 grid of 2-frame bounce pairs). */
 export function Beast({ n, size = 26, bounce = false, className = "" }: { n: number; size?: number; bounce?: boolean; className?: string }) {
-  if (extraSheet(monsters[n]?.dex)) return <span aria-hidden className={`inline-block shrink-0 [image-rendering:pixelated] ${className}`} style={{ width: size, height: size, backgroundImage: `url(/town/wild/${extraSheet(monsters[n]?.dex)}.png?v=${DRAWN})`, backgroundSize: `${8 * size}px ${8 * size}px` }} />;
+  const dex = monsters[n]?.dex;
+  if (dex === 494) {
+    return (
+      <span
+        aria-hidden
+        className={`inline-block shrink-0 [image-rendering:pixelated] ${bounce ? "animate-[hop_500ms_steps(1,end)_infinite]" : ""} ${className}`}
+        style={{
+          width: size,
+          height: size,
+          backgroundImage: `url(/town/wild/victini.png?v=${DRAWN})`,
+          backgroundSize: `${4 * size}px ${size}px`,
+          backgroundPosition: "0px 0px",
+          "--h0": "0px",
+          "--h1": `${-2 * size}px`,
+        } as React.CSSProperties}
+      />
+    );
+  }
+  if (extraSheet(dex)) return <span aria-hidden className={`inline-block shrink-0 [image-rendering:pixelated] ${className}`} style={{ width: size, height: size, backgroundImage: `url(/town/wild/${extraSheet(dex)}.png?v=${DRAWN})`, backgroundSize: `${8 * size}px ${8 * size}px` }} />;
   const x = (n % 8) * 2 * size, y = Math.floor(n / 8) * size;
   return (
     <span
@@ -71,9 +89,15 @@ export function Beast({ n, size = 26, bounce = false, className = "" }: { n: num
 }
 
 /** A Pokémon portrait from monster-faces.png (Mystery Dungeon 2 monochrome portraits, 8x5 grid of 38x38). */
-export const BeastFace = ({ n, size = 57, className = "" }: { n: number; size?: number; className?: string }) => (
-  <span aria-hidden className={`inline-block shrink-0 ${className}`} style={extraSheet(monsters[n]?.dex) ? { width: size, height: size, backgroundImage: `url(/town/wild/${extraSheet(monsters[n]?.dex)}.png?v=${DRAWN})`, backgroundSize: `${8 * size}px ${8 * size}px`, imageRendering: "pixelated" } : { ...portrait("monster-faces", n, 8, size), imageRendering: "pixelated" }} />
-);
+export const BeastFace = ({ n, size = 57, className = "" }: { n: number; size?: number; className?: string }) => {
+  const dex = monsters[n]?.dex;
+  const style = dex === 494
+    ? { width: size, height: size, backgroundImage: `url(/town/wild/victini.png?v=${DRAWN})`, backgroundSize: `${4 * size}px ${size}px`, backgroundPosition: "0px 0px", imageRendering: "pixelated" as const }
+    : extraSheet(dex)
+      ? { width: size, height: size, backgroundImage: `url(/town/wild/${extraSheet(dex)}.png?v=${DRAWN})`, backgroundSize: `${8 * size}px ${8 * size}px`, imageRendering: "pixelated" as const }
+      : { ...portrait("monster-faces", n, 8, size), imageRendering: "pixelated" as const };
+  return <span aria-hidden className={`inline-block shrink-0 ${className}`} style={style} />;
+};
 
 /**
  * Live animated Pokémon Emerald sprite player for dialogue & party boxes.
@@ -90,7 +114,17 @@ export function EmeraldAnimSprite({ dex, size = 58, replayKey = 0, className = "
     const start = performance.now();
     if (extraSheet(dex)) {
       const img = new Image(); img.src = `/town/wild/${extraSheet(dex)}.png?v=${DRAWN}`;
-      const draw = (now: number) => { if (stop) return; raf = requestAnimationFrame(draw); if (!img.complete) return; g.clearRect(0, 0, size, size); g.imageSmoothingEnabled = false; g.drawImage(img, Math.floor((now - start) / 170) % 4 * 32, 0, 32, 32, 2, 2, size - 4, size - 4); };
+      const cell = dex === 494 ? 48 : 32;
+      const seq = dex === 494 ? [0, 1, 2, 1, 0, 3] : [0, 1, 2, 3];
+      const draw = (now: number) => {
+        if (stop) return;
+        raf = requestAnimationFrame(draw);
+        if (!img.complete) return;
+        g.clearRect(0, 0, size, size);
+        g.imageSmoothingEnabled = false;
+        const f = seq[Math.floor((now - start) / 180) % seq.length];
+        g.drawImage(img, f * cell, 0, cell, cell, 2, 2, size - 4, size - 4);
+      };
       raf = requestAnimationFrame(draw);
       return () => { stop = true; cancelAnimationFrame(raf); };
     }

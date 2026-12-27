@@ -48,7 +48,7 @@ export type Art = {
 };
 
 /** Bump this whenever sprite sheets change so browsers immediately pull fresh PNGs. */
-export const DRAWN = 23;
+export const DRAWN = 24;
 let ready: Promise<Art> | null = null;
 const animCache = new Map<number, LoadedEmeraldAnim>();
 const animPending = new Map<number, Promise<LoadedEmeraldAnim | null>>();
@@ -187,7 +187,7 @@ export function beast(
   const mon = monsters[n];
   if (!mon) return;
   if (mon.dex === 133) {
-    const base = Math.round(overworldSize(mon.height) * size * 1.4);
+    const base = Math.round(overworldSize(mon.height, mon.dex) * size * 1.4);
     g.save();
     g.translate(x, y);
     g.rotate(tilt);
@@ -197,12 +197,13 @@ export function beast(
     return;
   }
   if (mon.dex === 494) {
-    const base = overworldSize(mon.height) * size;
+    const base = overworldSize(mon.height, mon.dex) * size;
+    const w = base * stretchX, h = base * stretchY;
     g.save();
     g.translate(x, y);
     if (tilt) g.rotate(tilt);
     if (dir === 2) g.scale(-1, 1);
-    g.drawImage(white ? art.victiniShade : art.victini, (Math.trunc(frame) & 3) * 32, 0, 32, 32, -base / 2, -base + 2 * size, base, base);
+    g.drawImage(white ? art.victiniShade : art.victini, (Math.trunc(frame) & 3) * 48, 0, 48, 48, -w / 2, -h + 2 * size, w, h);
     g.restore();
     return;
   }
@@ -210,7 +211,7 @@ export function beast(
   const f = ((Math.trunc(frame) % 4) + 4) % 4;
   const sx = (n % 8) * 192 + f * 48;
   const sy = Math.floor(n / 8) * 48;
-  const base = overworldSize(mon.height) * size;
+  const base = overworldSize(mon.height, mon.dex) * size;
   const w = base * stretchX;
   const h = base * stretchY;
   const flip = (dir === 2) !== RIGHTWARD.has(mon.name);

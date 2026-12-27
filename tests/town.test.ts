@@ -44,9 +44,15 @@ test("forty-two Pokémon include the supplied sprites alongside the Emerald anim
   }
   assert.equal(BALLS, 10);
   assert.equal(TEAM, 6);
-  // Real Pokédex height scaling & species-accurate locomotion gaits
+  // Real Pokédex height scaling & legendary visual sizing (Victini, Jirachi enlarged; Latias close to Groudon)
   const byName = (name: string) => monsters.find((m) => m.name === name)!;
-  assert.ok(overworldSize(byName("Rayquaza").height) >= overworldSize(byName("Azurill").height) + 20);
+  assert.ok(overworldSize(byName("Rayquaza").height, 384) >= overworldSize(byName("Azurill").height, 298) + 20);
+  assert.ok(overworldSize(byName("Victini").height, 494) > overworldSize(byName("Pikachu").height, 25));
+  assert.ok(overworldSize(byName("Jirachi").height, 385) > overworldSize(byName("Pikachu").height, 25));
+  assert.ok(overworldSize(byName("Latias").height, 380) >= overworldSize(byName("Groudon").height, 383));
+  const vicHeader = fs.readFileSync(path.join(process.cwd(), "public", "town", "wild", "victini.png"));
+  assert.equal(vicHeader.readUInt32BE(16), 192);
+  assert.equal(vicHeader.readUInt32BE(20), 48);
   assert.equal(byName("Rayquaza").gait, "serpent_fly");
   assert.equal(byName("Milotic").gait, "slither");
   assert.equal(byName("Kyogre").gait, "swim_glide");

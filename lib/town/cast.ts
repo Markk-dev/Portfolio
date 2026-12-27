@@ -75,8 +75,22 @@ export type Gait =
 
 export type Monster = { dex: number; name: string; type: string; level: number; height: number; rarity: Rarity; flies: boolean; gait: Gait; about: string };
 
+/**
+ * Species visual size overrides (in overworld cell px) so legendary/mythical sprites with smaller Pokédex heights
+ * or extra GIF padding still read with authentic presence on screen (Latias close to Groudon's ~34px visible size;
+ * Jirachi & Victini clearly legible at ~23-28px visible size instead of tiny 12px sprites).
+ */
+const VISUAL_SIZE: Partial<Record<number, number>> = {
+  380: 46, // Latias: 33/48 fill -> ~31.6px visible (close to Groudon's 33.8x31.5px!)
+  385: 39, // Jirachi: 30/48 fill -> ~24.4x22.8px visible (clearly legible mythical!)
+  494: 31, // Victini: 43/48 fill -> ~28px tall incl. V-ears / ~21px wide (balanced with Jirachi!)
+};
+
 /** Maps real Pokédex height (in meters) to crisp overworld sprite pixels (relative to the 20px chibi trainer). */
-export const overworldSize = (height: number): number => Math.round(Math.max(19, Math.min(44, 13 + Math.pow(Math.max(0.2, height), 0.46) * 13)));
+export const overworldSize = (height: number, dex?: number): number =>
+  dex !== undefined && VISUAL_SIZE[dex] !== undefined
+    ? VISUAL_SIZE[dex]!
+    : Math.round(Math.max(19, Math.min(44, 13 + Math.pow(Math.max(0.2, height), 0.46) * 13)));
 
 const M = (rarity: Rarity, entries: [number, string, string, number, number, Gait, string][]): Monster[] =>
   entries.map(([dex, raw, type, level, height, gait, about]) => ({
