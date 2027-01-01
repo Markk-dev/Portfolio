@@ -19,8 +19,8 @@ export default function Projects() {
           return (
           <li key={p.id} id={p.id} className="group relative scroll-mt-16 overflow-hidden border-b border-line lg:scroll-mt-0">
             {/* Keep the device beside the description at every screen size. */}
-            <div aria-hidden className="pointer-events-none absolute inset-y-0 right-0 w-[43%] transition-transform duration-500 ease-out group-hover:translate-x-1 sm:w-[42%]">
-              <span className="absolute inset-y-0 right-0 w-full opacity-85 transition-opacity duration-700 ease-in-out [mask-image:linear-gradient(to_bottom,#000_65%,transparent_100%)] group-hover:opacity-100">
+            <div aria-hidden className="pointer-events-none absolute inset-y-0 right-0 w-[43%] transition-transform duration-300 ease-out group-hover:translate-x-1 sm:w-[42%]">
+              <span className="absolute inset-y-0 right-0 w-full opacity-85 transition-opacity duration-[380ms] ease-in-out [mask-image:linear-gradient(to_bottom,#000_65%,transparent_100%)] group-hover:opacity-100">
                 <span className="dither absolute! inset-0" style={{ mask: `url(${mockup}) right bottom / contain no-repeat` }}>
                   <Image src={mockup} alt="" fill unoptimized sizes="(max-width: 640px) 43vw, 380px" priority={i < 2} className="photo object-contain object-right-bottom" />
                 </span>

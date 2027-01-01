@@ -67,12 +67,12 @@
   .kbd { font-family: var(--font-mono); font-size: 10px; line-height: 14px; padding: 0 5px; border: 1px solid var(--color-edge); border-radius: 4px; background: var(--color-raise); color: var(--color-mute); }
   .rule { height: 1px; background: linear-gradient(90deg, transparent, var(--color-line) 28% 72%, transparent); }
   .dots { background: radial-gradient(circle, var(--color-edge) 1px, transparent 1.3px) 0 0 / 13px 13px; }
-  .photo { filter: grayscale(1) brightness(.91) contrast(1.06); transition: filter 850ms cubic-bezier(.42, 0, .58, 1); }
+  .photo { filter: grayscale(1) brightness(.91) contrast(1.06); transition: filter 380ms cubic-bezier(.42, 0, .58, 1); }
   :is(a, button, .group):is(:hover, :focus-visible) .photo,
   .group:has(:focus-visible) .photo { filter: grayscale(0) brightness(1) contrast(1); }
   /* the portrait's fine dots, laid over a picture. Strongest in the mid tones, eases out and back in as a dither wave on hover */
   .dither { position: relative; display: block; }
-  .dither::after { content: ""; position: absolute; inset: 0; border-radius: inherit; background: url("/dither.png") 0 0 / 4px 4px; mix-blend-mode: overlay; opacity: .5; pointer-events: none; transition: opacity 850ms cubic-bezier(.42, 0, .58, 1); }
+  .dither::after { content: ""; position: absolute; inset: 0; border-radius: inherit; background: url("/dither.png") 0 0 / 4px 4px; mix-blend-mode: overlay; opacity: .5; pointer-events: none; transition: opacity 380ms cubic-bezier(.42, 0, .58, 1); }
   :is(a, button, .group):is(:hover, :focus-visible) .dither::after,
   .group:has(:focus-visible) .dither::after { opacity: 0; }
   /* a box with stepped corners, like an old handheld's text box. --step is the size of one pixel */
@@ -101,7 +101,7 @@
     --dither-soft: 560px;
     --dither-tile: 40px;
     image-rendering: pixelated;
-    transition: --dither-p 720ms cubic-bezier(.42, 0, .58, 1);
+    transition: --dither-p 320ms cubic-bezier(.42, 0, .58, 1);
     mask:
       linear-gradient(#000 0 0) 0 -1px / 100% max(1px, calc(var(--dither-p) * (100% + var(--dither-soft)) - var(--dither-soft) + 1px)) no-repeat,
       url("/menu-dither.png") 0 calc(var(--dither-p) * (100% + 2 * var(--dither-soft)) - var(--dither-soft)) / var(--dither-tile) var(--dither-soft) repeat-x,
@@ -123,13 +123,13 @@
   :is(a, button, .group):is(:hover, :focus-visible) .dither:has(.photo)::before,
   .group:has(:focus-visible) .dither:has(.photo)::before {
     --dither-p: 0.01;
-    transition: --dither-p 850ms cubic-bezier(.42, 0, .58, 1);
+    transition: --dither-p 380ms cubic-bezier(.42, 0, .58, 1);
   }
   :is(a, button, .group):is(:hover, :focus-visible) .dither::after,
   .group:has(:focus-visible) .dither::after {
     --dither-p: 0.01;
     opacity: .5;
-    transition: --dither-p 850ms cubic-bezier(.42, 0, .58, 1);
+    transition: --dither-p 380ms cubic-bezier(.42, 0, .58, 1);
   }
 }
 @media (hover: none) {
