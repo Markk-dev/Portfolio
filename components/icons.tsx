@@ -1,6 +1,16 @@
 import { Briefcase, Building, ChevronLeft, ChevronRight, Close, Code, CommentText, CornerDownLeft, Gamepad, Home, Laptop, Layout, Mail, Menu, Monitor, Moon, Sun, Trophy } from "pixelarticons/react";
+import type { SVGProps } from "react";
 
-const set = { home: Home, projects: Layout, experience: Briefcase, achievements: Trophy, chat: CommentText, play: Gamepad, mail: Mail, close: Close, enter: CornerDownLeft, left: ChevronLeft, right: ChevronRight, menu: Menu, system: Monitor, light: Sun, dark: Moon, laptop: Laptop, school: Building, code: Code };
+/** Hollow 2px-grid pixel quote icon matching pixelarticons' 24×24 stroke weight. */
+function Quotes(props: SVGProps<SVGSVGElement>) {
+  return (
+    <svg viewBox="0 0 24 24" fill="currentColor" shapeRendering="crispEdges" {...props}>
+      <path d="M3 5h7v10H8v2H4v-2h4v-2H3V5zm2 2v4h3V7H5zm9-2h7v10h-2v2h-4v-2h4v-2h-5V5zm2 2v4h3V7h-3z" />
+    </svg>
+  );
+}
+
+const set = { home: Home, projects: Layout, experience: Briefcase, achievements: Trophy, testimonials: Quotes, chat: CommentText, play: Gamepad, mail: Mail, close: Close, enter: CornerDownLeft, left: ChevronLeft, right: ChevronRight, menu: Menu, system: Monitor, light: Sun, dark: Moon, laptop: Laptop, school: Building, code: Code };
 export type IconName = keyof typeof set;
 
 export function Icon({ name, size = 14, className }: { name: IconName; size?: number; className?: string }) {

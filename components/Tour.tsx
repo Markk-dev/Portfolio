@@ -11,10 +11,10 @@ export const startTour = () => dispatchEvent(new Event(START));
 // `at` is the point on the target that the cursor rests on, as a share of its width and height. `low` keeps it further down the screen, so that what is above it shows as well
 const steps: { target: string; at: [number, number]; text: string; low?: boolean }[] = [
   { target: "links", at: [0.42, 0.7], low: true, text: "Hi, I'm Mark, a full-stack developer. My GitHub, LinkedIn, email and resume are right here." },
-  { target: "front-card", at: [0.62, 0.5], text: "These are my projects. Easecan, the latest, grades paper exams with a phone camera." },
+  { target: "front-card", at: [0.62, 0.5], text: "These are my projects. Musubi, the latest, keeps coding agent memory across context resets." },
   { target: "experience", at: [0.44, 0.17], text: "I'm an Admin Assistant and the sole developer for our cluster at St. Anne College." },
-  { target: "achievements", at: [0.5, 0.3], text: "Two hackathons, and the day I defended my capstone, Temet." },
-  { target: "town", at: [0.5, 0.5], text: "This is my town, a small game. Walk in, meet other visitors and look for Pokémon." },
+  { target: "achievements", at: [0.5, 0.3], text: "My BSIT graduation with six awards, plus two hackathons." },
+  { target: "town", at: [0.5, 0.5], text: "This is my lobby, a small game. Walk in, meet other visitors and look for Pokémon." },
   { target: "email", at: [0.6, 0.62], text: "That was the tour. If you have a project in mind, email me here." },
 ];
 const TYPE = 28; // milliseconds a letter

@@ -6,7 +6,10 @@ import { lasts, play, rest, scenes, shuffled } from "@/lib/stage/scenes";
 import { LOCALS } from "@/lib/town/walkers";
 import { Townsperson } from "./Sprite";
 
-const PAUSE = 1.1; // seconds between two scenes, with only Mark there
+const FIRST_PAUSE = 2.0; // seconds before the first scene starts
+const PAUSE_MIN = 5.5; // quiet seconds between two scenes, with only Mark there
+const PAUSE_MAX = 8.5;
+const nextPause = () => PAUSE_MIN + Math.random() * (PAUSE_MAX - PAUSE_MIN);
 const PIXEL = 2; // how large one drawn pixel is
 
 /** The edge of the footer as a small stage. Scenes play there in a random order while it can be seen, and nothing is drawn while it can't. For someone who prefers no motion, and until the drawings are in, only Mark stands there. */
@@ -14,7 +17,7 @@ export function Stage() {
   const box = useRef<HTMLDivElement>(null), ref = useRef<HTMLCanvasElement>(null), [on, setOn] = useState(false);
 
   useEffect(() => {
-    const still = matchMedia("(prefers-reduced-motion: reduce)").matches, holder = box.current!, canvas = ref.current!, g = canvas.getContext("2d")!; let gone = false, near = false, seen = false, frame = 0, last = 0, order = shuffled(scenes.length), n = order.shift()!, t = -PAUSE, wide = 0, sizes: ResizeObserver | null = null, theme: MutationObserver | null = null, begin = () => {};
+    const still = matchMedia("(prefers-reduced-motion: reduce)").matches, holder = box.current!, canvas = ref.current!, g = canvas.getContext("2d")!; let gone = false, near = false, seen = false, frame = 0, last = 0, order = shuffled(scenes.length), n = order.shift()!, t = -FIRST_PAUSE, wide = 0, sizes: ResizeObserver | null = null, theme: MutationObserver | null = null, begin = () => {};
 
     const open = async () => {
       const art = await loadSheets().catch(() => null); if (!art || gone) return;
@@ -25,7 +28,7 @@ export function Stage() {
       const tick = (now: number) => {
         frame = 0; if (!seen || gone) return; frame = requestAnimationFrame(tick);
         const dt = Math.min(0.05, (now - (last || now)) / 1000); last = now; if (document.querySelector("dialog[open]")) return;
-        t += dt; if (t > lasts(scenes[n], wide)) { t = -PAUSE; if (!order.length) order = shuffled(scenes.length, n); n = order.shift()!; } draw();
+        t += dt; if (t > lasts(scenes[n], wide)) { t = -nextPause(); if (!order.length) order = shuffled(scenes.length, n); n = order.shift()!; } draw();
       };
       begin = () => { last = 0; if (!frame && !still) frame = requestAnimationFrame(tick); };
       sizes = new ResizeObserver(size); sizes.observe(holder); theme = new MutationObserver(paint); theme.observe(document.documentElement, { attributeFilter: ["data-theme"] });

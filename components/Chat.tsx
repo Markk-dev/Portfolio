@@ -167,7 +167,7 @@ export function Chat() {
         </button>
         <section aria-label="Community" className="flex h-full min-h-0 flex-col max-lg:mx-auto max-lg:w-full max-lg:max-w-[560px] lg:h-[min(480px,86dvh)]">
           <div role="group" aria-label="View" className="flex h-11 items-center justify-end gap-5 lg:hidden">
-            {(["chat", "play"] as const).map((v) => <button key={v} type="button" aria-pressed={view === v} onClick={() => setView(v)} className={`pixel h-11 text-[16px] ${view === v ? "text-ink underline decoration-1 underline-offset-[6px]" : "text-dim"}`}>{v === "play" ? "town" : v}</button>)}
+            {(["chat", "play"] as const).map((v) => <button key={v} type="button" aria-pressed={view === v} onClick={() => setView(v)} className={`pixel h-11 text-[16px] ${view === v ? "text-ink underline decoration-1 underline-offset-[6px]" : "text-dim"}`}>{v === "play" ? "lobby" : v}</button>)}
           </div>
           <p className={`flex h-9 items-center gap-2 font-mono text-[12px] text-mute ${view === "play" ? "max-lg:hidden" : ""}`}><Icon name="chat" />{count} {count === 1 ? "message" : "messages"} today</p>
 

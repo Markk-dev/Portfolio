@@ -3,11 +3,11 @@ import Link from "next/link";
 import { Fan } from "@/components/Fan";
 import { Footer } from "@/components/Footer";
 import { GitHubGraph } from "@/components/GitHubGraph";
+import { HeroMap } from "@/components/HeroMap";
 import { Icon, type IconName } from "@/components/icons";
 import { Photos } from "@/components/Photos";
 import { Section } from "@/components/Section";
 import { Santa } from "@/components/Santa";
-import { Snow } from "@/components/Snow";
 import { TownPreview } from "@/components/TownPreview";
 import { achievements, headlineStack, jobs, projects, site, socials } from "@/lib/site";
 
@@ -35,10 +35,10 @@ const portrait = (size = "") => `/portrait${CURTAIN ? "-curtain" : ""}${size}.we
 export default function Home() {
   return (
     <>
+      <HeroMap />
       <div className="relative">
-        <Snow />
         <Santa className="top-0 h-[190px] lg:h-[236px]" />
-        <section className="grid pt-8 sm:grid-cols-[304px_minmax(0,1fr)] sm:gap-6 sm:pb-11 lg:pt-28">
+        <section className="grid pt-[30px] sm:grid-cols-[304px_minmax(0,1fr)] sm:gap-6 sm:pb-11 lg:pt-[106px]">
           <div data-tour="intro" className="min-w-0">
             <img src={portrait()} srcSet={`${portrait()} 1x, ${["1.25x", "1.5x", "2x", "3x"].map((x) => `${portrait(`@${x}`)} ${x}`).join(", ")}`} alt="Mark Vincent Madrid" width={304} height={317} fetchPriority="high" className="mx-auto -mb-[13px] block h-auto max-w-full" />
           </div>
@@ -78,7 +78,7 @@ export default function Home() {
         <Link href="/achievements#summit" className="group flex items-center gap-5 max-sm:flex-col max-sm:items-start sm:gap-7">
           <span className="dither w-full rounded-xl sm:w-[280px] sm:shrink-0"><Image src="/gallery/summit.webp" alt="Mark holding the Best Research Presenter certificate with the panel" width={1600} height={902} sizes="(max-width: 640px) 95vw, 280px" className="photo h-auto w-full rounded-xl" /></span>
           <div className="min-w-0">
-            <p className="flex items-center gap-2"><span className="pill pill-solid">New</span><span className="caps text-dim">Award</span></p>
+            <p className="flex items-center gap-2"><span className="pill">Award</span><span className="caps text-dim">May 2026</span></p>
             <h2 id="featured" className="pixel mt-2.5 text-[21px] leading-7">Best Research Presenter</h2>
             <p className="text-mute">Temet, my capstone, placed 2nd at the SACLI Research Summit 2026.</p>
             <p className="link mt-1.5 font-mono text-[11px] leading-5">See the photos <i>→</i></p>
@@ -106,7 +106,7 @@ export default function Home() {
       </Section>
 
       <Section n="03" title="achievements" more={{ href: "/achievements", label: "View all" }}><div data-tour="achievements"><Photos items={achievements.slice(1, 4)} /></div></Section>
-      <Section n="04" title="my town"><TownPreview /></Section>
+      <Section n="04" title="my lobby"><TownPreview /></Section>
       <Section n="05" title="github" id="github" more={{ href: `https://github.com/${site.github}`, label: `@${site.github}`, out: true }}><GitHubGraph /></Section>
       <Footer />
     </>

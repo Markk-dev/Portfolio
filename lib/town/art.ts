@@ -157,6 +157,8 @@ export type BeastDeform = {
   kind: "serpent" | "flap" | "swim" | "inch";
   phase: number;
   amp: number; // pixel amplitude (e.g. 3..5px for Rayquaza coil / wing-flap sweep)
+  /** Optional slice count override (e.g. 6-8 on low-power devices vs 12-16 default). */
+  slices?: number;
 };
 
 /**
@@ -221,10 +223,10 @@ export function beast(
       g.drawImage(src, sx, sy, 48, 48, ox, oy, w, h);
       return;
     }
-    const SLICES = 12;
+    const SLICES = deform.slices ?? 12;
     if (deform.kind === "serpent") {
       // Classic GBA HBlank horizontal-strip traveling S-wave (zero vertical gap!). Makes Rayquaza & Milotic visibly coil & slither.
-      const N = 16, sh = 48 / N, dh = h / N;
+      const N = deform.slices ?? 16, sh = 48 / N, dh = h / N;
       for (let i = 0; i < N; i++) {
         const u = i / (N - 1);
         const dx = Math.sin(u * Math.PI * 2.35 - deform.phase) * deform.amp;

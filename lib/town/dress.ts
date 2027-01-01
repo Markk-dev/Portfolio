@@ -14,9 +14,9 @@ type Light = readonly [x: number, y: number, radius: number, strength: number];
 export type Outfit = {
   ground: CanvasImageSource; tiles: CanvasImageSource; props: Prop[]; glow: Light[];
   /** Strings between the lamps and along the roofs, over everyone's heads. */
-  over: (g: G, now: number, feet: readonly [number, number] | null) => void;
+  over: (g: G, now: number, feet: readonly [number, number] | null, view?: View) => void;
   /** What still shines once it is dark. */
-  lit: (g: G, now: number, night: number) => void;
+  lit: (g: G, now: number, night: number, view?: View) => void;
 };
 
 /* ── the small hanging things ── */
@@ -165,7 +165,11 @@ export function outfit(art: Art, f: Festival | null, snowmen = false): Outfit {
   closed.clear(); for (const [x, y] of spots(f, snowmen)) closed.add(y * W + x);
   const key = `${f}${snowmen ? " with snowmen" : ""}`; let o = kept.get(key); if (o) return o;
   if (!f) { kept.set(key, (o = { ...none, ground: art.ground, tiles: art.tiles })); return o; }
-  const w = wear[f], props: Prop[] = [], glow: Light[] = [], shine: ((g: G, now: number) => void)[] = [], hang: ((g: G, now: number) => void)[] = [];
+  const w = wear[f], props: Prop[] = [], glow: Light[] = [];
+  const shine: { x: number; y: number; w: number; h: number; draw: (g: G, now: number) => void }[] = [];
+  const hang: { x: number; y: number; w: number; h: number; draw: (g: G, now: number) => void }[] = [];
+  const visible = (v: View | undefined, x: number, y: number, bw: number, bh: number) =>
+    !v || (x < v.x + v.w && y < v.y + v.h && x + bw > v.x && y + bh > v.y);
   const stand = (name: string, x: number, y: number, extra?: (g: G, now: number, top: number) => void) => { const c = piece(name); props.push({ x, y, w: c.width, h: c.height, draw: (g, now) => { const top = Math.round(y - c.height), l = Math.round(x - c.width / 2); g.fillStyle = "rgb(43 43 48 / .28)"; g.fillRect(l + 3, y - 2, c.width - 4, 3); g.drawImage(c, l, top); extra?.(g, now, top); } }); };
   const foot = ([x, y]: readonly [number, number], tiles = 2) => [(x + tiles / 2) * TILE, (y + (tiles > 1 ? 2 : 1)) * TILE - 2] as const;
   const [lx, ly] = foot(LEFT), [rx, ry] = foot(RIGHT);
@@ -173,28 +177,33 @@ export function outfit(art: Art, f: Festival | null, snowmen = false): Outfit {
   // the letters, each on a small cloth of its own that moves with the wind
   const path = along(ACROSS, 1), signs = [...w.says].map((k) => ({ k, wide: k === " " ? 5 : (LETTERS[k]?.[0].length ?? 3) + 4 })), full = signs.reduce((n, s) => n + s.wide + 1, -1); let at0 = Math.round((path.length - full) / 2);
   const cloths = signs.flatMap((s, i) => { const x = at0; at0 += s.wide + 1; if (s.k === " ") return []; const dark = i % 2 === 0, c = paint(s.wide, 11, (e) => { e.px(0, 0, 0, s.wide, 10); e.px(1, 1, dark ? 1 : 5, s.wide - 2, 8); e.px(1, 9, 0, s.wide - 2, 2); e.px(2, 9, dark ? 1 : 5, s.wide - 4, 1); LETTERS[s.k]?.forEach((r, y) => [...r].forEach((on, j) => { if (on === "1") e.px(2 + j, 2 + y, dark ? 5 : 0); })); }); return [{ c, x: path[Math.max(0, Math.min(path.length - 1, x))][0], y: path[Math.max(0, Math.min(path.length - 1, x + (s.wide >> 1)))][1] + 1, i }]; });
+  const bannerBox = { x: ACROSS.from[0] - 4, y: ACROSS.from[1] - 4, w: ACROSS.to[0] - ACROSS.from[0] + 8, h: ACROSS.sag + 24 };
   let clear = 1, before = 0; // the letters step aside while you stand behind them
   const say = (g: G, now: number) => { rope(g, ACROSS); for (const { c, x, y, i } of cloths) g.drawImage(c, x, y + (Math.sin(now / 420 - i * 0.7) > 0.55 ? 1 : 0)); };
   const glowing = (g: G, now: number) => { g.globalAlpha = 0.72 * clear; for (const { c, x, y, i } of cloths) g.drawImage(c, x, y + (Math.sin(now / 420 - i * 0.7) > 0.55 ? 1 : 0)); g.globalAlpha = 1; }; glow.push([(ACROSS.from[0] + ACROSS.to[0]) / 2 - 38, ACROSS.from[1] + 12, 46, 0.8], [(ACROSS.from[0] + ACROSS.to[0]) / 2 + 38, ACROSS.from[1] + 12, 46, 0.8]);
   // and what hangs along the eaves
   const lines = EAVES(f === "pahiyas"), bulbs = w.charm === "bulb", beads = lines.flatMap((l, k) => along(l, w.gap).map(([x, y], i) => ({ x, y, tone: w.tones[(i + k) % w.tones.length], i })));
-  hang.push((g, now) => { lines.forEach((l) => rope(g, l)); for (const b of beads) { const c = charm(w.charm, b.tone); g.drawImage(c, b.x - (c.width >> 1), b.y + (!bulbs && Math.sin(now / 700 + b.x * 0.06) > 0.6 ? 1 : 0)); } });
-  if (bulbs) shine.push((g, now) => { for (const b of beads) { const on = (Math.floor(now / 520) + b.i) % 3; g.fillStyle = on === 0 ? "#ffffff" : on === 1 ? "#dcdce2" : "#8f8f98"; g.fillRect(b.x - 1, b.y + 1, 2, 2); if (on === 0) { g.globalAlpha = 0.34; g.fillRect(b.x - 2, b.y, 4, 4); g.globalAlpha = 1; } } });
+  if (lines.length) {
+    const minX = Math.min(...lines.map((l) => l.from[0])) - 8, maxX = Math.max(...lines.map((l) => l.to[0])) + 8;
+    const minY = Math.min(...lines.map((l) => l.from[1])) - 4, maxY = Math.max(...lines.map((l) => l.to[1])) + 18;
+    hang.push({ x: minX, y: minY, w: maxX - minX, h: maxY - minY, draw: (g, now) => { lines.forEach((l) => rope(g, l)); for (const b of beads) { const c = charm(w.charm, b.tone); g.drawImage(c, b.x - (c.width >> 1), b.y + (!bulbs && Math.sin(now / 700 + b.x * 0.06) > 0.6 ? 1 : 0)); } } });
+    if (bulbs) shine.push({ x: minX, y: minY, w: maxX - minX, h: maxY - minY, draw: (g, now) => { for (const b of beads) { const on = (Math.floor(now / 520) + b.i) % 3; g.fillStyle = on === 0 ? "#ffffff" : on === 1 ? "#dcdce2" : "#8f8f98"; g.fillRect(b.x - 1, b.y + 1, 2, 2); if (on === 0) { g.globalAlpha = 0.34; g.fillRect(b.x - 2, b.y, 4, 4); g.globalAlpha = 1; } } } });
+  }
   for (const d of doors()) if (d.art === "houseA") {
     if (w.door === "wreath" || w.door === "balloon") { const c = piece(w.door); props.push({ x: d.x, y: d.foot, w: 16, h: 90, draw: (g) => g.drawImage(c, d.x - 8, d.y - 8) }); }
-    if (w.door === "pumpkins") for (const s of [-1, 1]) { const c = piece("pumpkin"), x = d.x + s * 19, y = d.foot + 1; props.push({ x, y, w: 22, h: 24, draw: (g) => { g.drawImage(c, x - 9, y - 16, 19, 16); } }); shine.push((g, now) => { g.fillStyle = Math.sin(now / 130 + x) > 0.9 ? TONE[3] : "#ffffff"; g.fillRect(x - 4, y - 9, 2, 2); g.fillRect(x + 2, y - 9, 2, 2); g.fillRect(x - 3, y - 5, 6, 1); }); glow.push([x, y - 6, 20, 0.8]); }
-    if (f === "christmas" && d.art === "houseA") { const c = piece("parolette"), x = d.x, y = d.foot - 58; hang.push((g, now) => g.drawImage(c, x - 8 + Math.round(Math.sin(now / 900 + x) * 0.6), y)); shine.push((g, now) => { g.globalAlpha = 0.75 + Math.sin(now / 480 + x) * 0.25; g.drawImage(c, x - 8 + Math.round(Math.sin(now / 900 + x) * 0.6), y); g.globalAlpha = 1; }); glow.push([x, y + 8, 26, 0.9]); }
+    if (w.door === "pumpkins") for (const s of [-1, 1]) { const c = piece("pumpkin"), x = d.x + s * 19, y = d.foot + 1; props.push({ x, y, w: 22, h: 24, draw: (g) => { g.drawImage(c, x - 9, y - 16, 19, 16); } }); shine.push({ x: x - 8, y: y - 14, w: 16, h: 14, draw: (g, now) => { g.fillStyle = Math.sin(now / 130 + x) > 0.9 ? TONE[3] : "#ffffff"; g.fillRect(x - 4, y - 9, 2, 2); g.fillRect(x + 2, y - 9, 2, 2); g.fillRect(x - 3, y - 5, 6, 1); } }); glow.push([x, y - 6, 20, 0.8]); }
+    if (f === "christmas" && d.art === "houseA") { const c = piece("parolette"), x = d.x, y = d.foot - 58; hang.push({ x: x - 12, y: y - 2, w: 24, h: 26, draw: (g, now) => g.drawImage(c, x - 8 + Math.round(Math.sin(now / 900 + x) * 0.6), y) }); shine.push({ x: x - 12, y: y - 2, w: 24, h: 26, draw: (g, now) => { g.globalAlpha = 0.75 + Math.sin(now / 480 + x) * 0.25; g.drawImage(c, x - 8 + Math.round(Math.sin(now / 900 + x) * 0.6), y); g.globalAlpha = 1; } }); glow.push([x, y + 8, 26, 0.9]); }
   }
 
   // the square
   if (f === "christmas") {
     stand("tree", lx, ly + 1); stand("gifts", lx + 1, ly + 3); stand("parol", rx, ry);
     if (snowmen) for (const [name, x, y] of SNOW) { const c = piece(name), px = x * TILE + 8, py = (y + 1) * TILE + 2; props.push({ x: px, y: py - 3, w: c.width, h: c.height, draw: (g, now) => { g.drawImage(c, px - (c.width >> 1), py - c.height); if (name === "snowman2") scarf(g, px + 5, py - 35, now); } }); glow.push([px, py - 22, 24, 0.42]); }
-    shine.push((g, now) => { const top = ly + 1 - 72, l = lx - 22; DOTS.forEach(([x, y], i) => { const on = (Math.floor(now / 430) + i) % 3; g.fillStyle = on ? "#d8d8de" : "#ffffff"; g.fillRect(l + x, top + y, 2, 2); if (!on) { g.globalAlpha = 0.25; g.fillRect(l + x - 1, top + y - 1, 4, 4); g.globalAlpha = 1; } }); g.globalAlpha = 0.8 + Math.sin(now / 400) * 0.2; g.drawImage(piece("tree"), 12, 0, 20, 17, l + 12, top, 20, 17); g.drawImage(piece("parol"), 0, 0, 30, 32, rx - 15, ry - 58, 30, 32); g.globalAlpha = 1; });
+    shine.push({ x: lx - 26, y: Math.min(ly - 74, ry - 60), w: rx - lx + 56, h: 80, draw: (g, now) => { const top = ly + 1 - 72, l = lx - 22; DOTS.forEach(([x, y], i) => { const on = (Math.floor(now / 430) + i) % 3; g.fillStyle = on ? "#d8d8de" : "#ffffff"; g.fillRect(l + x, top + y, 2, 2); if (!on) { g.globalAlpha = 0.25; g.fillRect(l + x - 1, top + y - 1, 4, 4); g.globalAlpha = 1; } }); g.globalAlpha = 0.8 + Math.sin(now / 400) * 0.2; g.drawImage(piece("tree"), 12, 0, 20, 17, l + 12, top, 20, 17); g.drawImage(piece("parol"), 0, 0, 30, 32, rx - 15, ry - 58, 30, 32); g.globalAlpha = 1; } });
     glow.push([lx, ly - 34, 60, 1.25], [rx, ry - 42, 44, 1.2]);
   } else if (f === "newyear") {
     const show = (g: G) => digits(g, newYearBoard(townTime()), lx, ly - 27);
-    stand("board", lx, ly, show); stand("fruits", rx, ry); shine.push(show); glow.push([lx, ly - 20, 40, 1], [rx, ry - 12, 30, 0.8]);
+    stand("board", lx, ly, show); stand("fruits", rx, ry); shine.push({ x: lx - 24, y: ly - 40, w: 48, h: 24, draw: show }); glow.push([lx, ly - 20, 40, 1], [rx, ry - 12, 30, 0.8]);
   } else if (f === "valentine") {
     stand("bush", lx, ly);
     const c = piece("balloon"), knot = [rx, ry - 6] as const, set = [[-14, -44], [0, -56], [13, -46], [-6, -34], [8, -32]];
@@ -212,14 +221,19 @@ export function outfit(art: Art, f: Festival | null, snowmen = false): Outfit {
   } else {
     stand("heap", lx, ly, (g, _, top) => { grin(g, lx, top + 11, 0); grin(g, lx - 11, top + 24, 0); }); stand("pumpkin", rx, ry, (g, _, top) => grin(g, rx, top + 14, 0));
     const flick = (now: number, k: number) => (Math.sin(now / 90 + k) + Math.sin(now / 37 + k) > 1.6 ? 4 : 5);
-    shine.push((g, now) => { grin(g, lx, ly - 34 + 11, flick(now, 1)); grin(g, lx - 11, ly - 34 + 24, flick(now, 3)); grin(g, rx, ry - 24 + 14, flick(now, 5)); }); glow.push([lx, ly - 14, 42, 1.2], [rx, ry - 10, 32, 1.1]);
-    for (const [x, y] of [[27, 23], [33, 28], [36, 28]]) { const c = piece("candles"), px = x * TILE + 8, py = y * TILE + 15; props.push({ x: px, y: py, w: 18, h: 16, draw: (g) => g.drawImage(c, px - 9, py - 14) }); shine.push((g, now) => { g.fillStyle = "#ffffff"; for (const [i, [dx, dy]] of [[2, 6], [8, 3], [13, 7]].entries()) { const up = flick(now, i + x) - 2; g.fillRect(px - 9 + dx, py - 14 + dy - up, 2, up); } }); glow.push([px, py - 10, 24, 1]); }
+    shine.push({ x: lx - 26, y: ly - 36, w: rx - lx + 46, h: 40, draw: (g, now) => { grin(g, lx, ly - 34 + 11, flick(now, 1)); grin(g, lx - 11, ly - 34 + 24, flick(now, 3)); grin(g, rx, ry - 24 + 14, flick(now, 5)); } }); glow.push([lx, ly - 14, 42, 1.2], [rx, ry - 10, 32, 1.1]);
+    for (const [x, y] of [[27, 23], [33, 28], [36, 28]]) { const c = piece("candles"), px = x * TILE + 8, py = y * TILE + 15; props.push({ x: px, y: py, w: 18, h: 16, draw: (g) => g.drawImage(c, px - 9, py - 14) }); shine.push({ x: px - 10, y: py - 16, w: 20, h: 16, draw: (g, now) => { g.fillStyle = "#ffffff"; for (const [i, [dx, dy]] of [[2, 6], [8, 3], [13, 7]].entries()) { const up = flick(now, i + x) - 2; g.fillRect(px - 9 + dx, py - 14 + dy - up, 2, up); } } }); glow.push([px, py - 10, 24, 1]); }
   }
   o = { props, glow, ...(f === "christmas" ? atOnce(winter(art)) : { ground: art.ground, tiles: art.tiles }),
-    over: (g, now, feet) => {
+    over: (g, now, feet, view) => {
       const behind = feet && feet[1] > ACROSS.from[1] && feet[1] < ACROSS.from[1] + 48 && feet[0] > cloths[0].x - 8 && feet[0] < cloths[cloths.length - 1].x + 16; clear += ((behind ? 0.22 : 1) - clear) * Math.min(1, Math.max(0, now - before) / 160); before = now;
-      for (const h of hang) h(g, now); g.globalAlpha = clear; say(g, now); g.globalAlpha = 1;
+      for (const h of hang) if (visible(view, h.x, h.y, h.w, h.h)) h.draw(g, now);
+      if (visible(view, bannerBox.x, bannerBox.y, bannerBox.w, bannerBox.h)) { g.globalAlpha = clear; say(g, now); g.globalAlpha = 1; }
     },
-    lit: (g, now, night) => { if (night > 0.3) { for (const s of shine) s(g, now); glowing(g, now); } } };
+    lit: (g, now, night, view) => {
+      if (night <= 0.3) return;
+      for (const s of shine) if (visible(view, s.x, s.y, s.w, s.h)) s.draw(g, now);
+      if (visible(view, bannerBox.x, bannerBox.y, bannerBox.w, bannerBox.h)) glowing(g, now);
+    } };
   kept.set(key, o); return o;
 }

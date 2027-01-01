@@ -119,14 +119,14 @@ export const scenes: readonly Scene[] = [
   } },
   { id: "he only wanted to say hello", long: (s) => 5 + (s.end - s.mid) / 62, play(s) {
     const { t, mid, r, out, end } = s, stop = mid - 12, meet = mid + 12, go = 4.5, post: Track = [[1.2, out], [2.8, stop], [go, stop], [go + (end - stop) / 62, end]], dog: Track = [[0, end], [1.3, r + 6], [2.6, r + 6], [3, meet], [go, meet], [go + 0.01, meet], [go + (end - meet) / 62, end]];
-    s.who("cyclist", post, { dir: 2 }); s.dust(within(t, 2.6, 3) ? dog : [[99, 0], [100, 0]]); s.mon("Poochyena", dog, { dir: 1, pace: t < 2.6 || t > go ? 5 : 8, up: hops(t, 3.15, 3, 6, 0.32) }); s.sign("alert", 2.3, 2.9, r + 6, 26); s.sign("heart", 3.2, 4.4, meet, 28); s.sign("note", 3.6, 4.6, stop); s.me(t > 1 && t < 5 ? 1 : 0);
+    s.who("cyclist", post, { dir: 2 }); s.dust(within(t, 2.6, 3) ? dog : [[99, 0], [100, 0]]); s.mon("Poochyena", dog, { dir: 1, pace: t < 2.6 || t > go ? 5 : 8, up: hops(t, 3.15, 3, 6, 0.32) }); s.sign("alert", 2.2, 2.75, r + 6, 26); s.sign("heart", 3.45, 4.35, meet, 28); s.me(t > 1 && t < 5 ? 1 : 0);
   } },
   { id: "fire and water", long: () => 8.6, play(s) {
     const { t, L, R, l, r, out, end } = s, gone = 6.5;
     s.who("blue-hair", [[0, out], [1.2, L], [gone + 0.5, L], [8.5, out]], { dir: 2, up: hops(t, 5.2, 2) }); s.who("red-hair", [[0, end], [1.2, R], [gone + 0.5, R], [8.5, end]], { dir: 1 });
     s.toss(1.45, L + 5, l); s.toss(1.55, R - 5, r); s.flash("Mudkip", 2, l, 2); s.flash("Torchic", 2.1, r, 1);
     const jump = Math.sin(part(t, 3.2, 3.85) * Math.PI) * 19, push = 7 * soft(part(t, 4.45, 4.9)); if (within(t, 2.42, gone)) s.mon("Mudkip", [[0, l], [9, l]], { dir: 2, up: jump, pose: within(t, 4.1, 5) ? 1 : undefined }); if (within(t, 2.52, gone)) s.mon("Torchic", [[0, r + push], [9, r + push]], { dir: 1, pose: within(t, 2.95, 3.75) ? 3 : undefined });
-    s.spray("flame", 3, 0.85, r - 12, 14, l - 4, 9, 12); s.spray("drop", 4.15, 0.95, l + 12, 13, r + 2, 11, 14); s.dizzy(5, 6.3, r + 7, 24); s.sign("dots", 5.3, 6.3, R); s.sign("note", 5.2, 6.1, L);
+    s.spray("flame", 3, 0.85, r - 12, 14, l - 4, 9, 12); s.spray("drop", 4.15, 0.95, l + 12, 13, r + 2, 11, 14); s.dizzy(5, 6.3, r + 7, 24); s.sign("note", 5.15, 5.75, L); s.sign("dots", 6.2, 6.85, R);
     s.flash("Mudkip", gone, l, 2, true); s.flash("Torchic", gone, r + 7, 1, true); s.me(t > 1 && t < 6.8 ? 1 : 0);
   } },
   { id: "high five", long: (s) => 1.4 + ((s.end - s.mid) * 2) / 92, play(s, b) {
@@ -193,7 +193,7 @@ export const scenes: readonly Scene[] = [
     const { t, l, out, end } = s, give = 3.2, x = l + 10, y = l + 34, doc: Track = [[0.3, end], [2.6, y], [6.6, y], [8.7, end]], cafe: Track = [[0, out], [2.4, x], [6.6, x], [8.6, out]], p = where(cafe, t), q = where(doc, t);
     s.who("long-brown-hair", cafe, { dir: 2, up: hops(t, 4.6, 1, 4) }); s.who("white-shirt", doc, { dir: 1, up: hops(t, 4.5, 2, 5) }); s.cat(0, [[0.7, out], [3.4, l - 14], [6.9, l - 14], [8.7, out - 6]], { wash: within(t, 4.6, 6.2) });
     const cup = t < give ? p && p.x + (p.dir === 2 ? 8 : -8) : q && t < give + 0.4 ? x + 8 + (y - x - 16) * soft(part(t, give, give + 0.4)) : q && q.x + (q.dir === 2 ? 8 : -8); if (typeof cup === "number") { b.bit("bowl", cup, 9, 1); b.bit("steam", cup + Math.round(Math.sin(t * 4)), 15 + ((t * 5) % 3), 0.7); }
-    s.sign("heart", 4.4, 6, y); s.sign("note", 5, 6.2, x); s.me(t > 2.6 && t < 6.6 ? 1 : 0);
+    s.sign("heart", 4.3, 5.05, y); s.sign("note", 5.65, 6.4, x); s.me(t > 2.6 && t < 6.6 ? 1 : 0);
   } },
   { id: "make a wish", long: () => 11.4, play(s, b) {
     const { t, mid, mark, l, r } = s, out = 1.7, back = 9.4, up = 19 + Math.sin(t * 2.2) * 3, fans = [["green-band", l - 22, 2.9], ["red-beret", l - 2, 3.3], ["red-yellow-cap", r + 2, 3.1], ["green-robe", r + 22, 3.6], ["green-beret", mid - 1, 4]] as const;
@@ -219,27 +219,27 @@ export const scenes: readonly Scene[] = [
     // she holds it beside her, wide enough for two
     const x = where(lia, t)?.x ?? null, over = x === null ? null : x + 8; s.dust(t < meet ? eli : [[99, 0], [100, 0]]);
     s.who("white-beanie", lia, { dir: 2 }); s.who("green-hair", eli, { dir: 1, up: hops(t, meet + 0.4, 1, 5) }); if (over !== null) b.prop("umbrella", over, 14);
-    rain(s, b, 0.1, off - 0.5, over); s.sign("alert", 0.5, meet - 0.2, where(eli, t)?.x ?? end); s.sign("heart", meet + 0.5, on + 0.7, over ?? mid, 38); s.sign("note", on + 1, on + 2.2, over ?? mid, 38); s.me(t > meet && t < off - 1 ? 1 : 0, hops(t, off - 0.5, 2, 4));
+    rain(s, b, 0.1, off - 0.5, over); s.sign("alert", 0.5, Math.min(meet - 0.45, 1.35), where(eli, t)?.x ?? end); s.sign("heart", meet + 0.5, on + 0.35, over ?? mid, 38); s.sign("note", on + 1.25, on + 2.05, over ?? mid, 38); s.me(t > meet && t < off - 1 ? 1 : 0, hops(t, off - 0.5, 2, 4));
   } },
   { id: "a ball of yarn", long: () => 10.6, play(s, b) {
     const { t, L, l, r, mid, out, end } = s, yarn: Track = [[0, out], [1.7, mid], [2.4, mid], [3.4, r - 8], [4, r - 8], [5.2, l], [7.4, l]], p = where(yarn, t), mango: Track = [[0.15, out], [1.9, mid - 15], [2.4, mid - 15], [3.5, r - 23], [4.1, r - 23], [5.5, l + 14], [8.2, l + 14], [10.3, out]], mocha: Track = [[1.4, end], [3.3, r + 7], [4.4, r + 7], [6, l + 40], [8.4, l + 40], [10.4, out]];
     if (p && t < 7.4) b.prop("yarn", p.x, p.moving ? Math.abs(Math.sin(p.far / 9)) * 2 : 0); s.cat(0, mango, { wash: within(t, 6.6, 7.8) }); s.cat(1, mocha, { wash: within(t, 6.9, 8) }); const kaz: Track = [[5, out], [6.8, l - 14], [8, l - 14], [9.8, out]]; s.who("green-band", kaz, { dir: 2, up: hops(t, 7.35, 1, 4) }); const k = where(kaz, t); if (k && t >= 7.4) b.prop("yarn", k.x + (k.dir === 1 && t > 8 ? -7 : 7), 6);
-    s.sign("heart", 5.8, 7.2, l + 27, 24); s.sign("note", 7, 8, l - 14); s.me(t > 1.4 && t < 9 ? 1 : 0, hops(t, 5.9, 2, 4)); void L;
+    s.sign("heart", 5.8, 6.65, l + 27, 24); s.sign("note", 7.3, 8, l - 14); s.me(t > 1.4 && t < 9 ? 1 : 0, hops(t, 5.9, 2, 4)); void L;
   } },
   { id: "dance lesson", long: () => 9.6, play(s, b) {
     const { t, mid, out } = s, beat = 0.46, from = 2.2, to = from + beat * 11, face = (late: number): Dir => (t < from || t > to ? 0 : ([0, 2, 0, 1] as const)[Math.floor((t - from) / (beat * 2) + 4 - late) % 4]), jump = (late: number) => (t > from + late && t < to ? Math.abs(Math.sin(((t - from - late) / beat) * Math.PI)) * 6 : 0);
     s.who("orange-visor", [[0, out], [1.8, mid - 30], [7.6, mid - 30], [9.1, out]], { dir: face(0), up: jump(0) }); s.mon("Ralts", [[0.2, out - 4], [2, mid - 4], [7.7, mid - 4], [9.3, out]], { dir: face(0.25) === 2 ? 2 : 1, up: jump(beat / 2), pace: 7 }); s.mon("Whismur", [[0, out + 0], [2.1, mid + 24], [7.8, mid + 24], [9.5, out]], { dir: face(0.5) === 2 ? 2 : 1, up: jump(beat), pace: 7 });
-    if (within(t, from, to)) for (let i = 0; i < 4; i++) { const q = (t * 0.55 + i / 4) % 1; b.bit("note", mid - 42 + i * 28 + Math.sin(q * 7 + i) * 4, 30 + q * 26, q > 0.7 ? (1 - q) / 0.3 : 1); } s.sign("heart", to + 0.1, to + 1, mid - 4, 26); s.me(t > 1.6 && t < 8 ? (t > from && t < to ? face(0.5) : 1) : 0, jump(beat * 1.5));
+    if (within(t, from, to)) { const slot = 1.65, dt = t - from, k = Math.floor(dt / slot), q = (dt % slot) / 1.05, xs = [mid - 30, mid - 4, mid + 24]; if (q < 1) b.bit("note", xs[k % 3] + Math.sin(q * 5 + k) * 3, 28 + q * 22, q < 0.15 ? q / 0.15 : q > 0.7 ? (1 - q) / 0.3 : 1); } s.sign("heart", to + 0.45, to + 1.25, mid - 4, 26); s.me(t > 1.6 && t < 8 ? (t > from && t < to ? face(0.5) : 1) : 0, jump(beat * 1.5));
   } },
   { id: "a heavy box", long: (s) => 4.7 + (s.end + 40 - s.mid) / 58, play(s, b) {
     const { t, mid, out, end } = s, stuck = mid - 14, help = 4.2, go = 4.7, box: Track = [[0, out], [2.4, stuck], [go, stuck], [go + (end + 20 - stuck) / 58, end + 20]], x = where(box, t)?.x ?? null, aron: Track = [[2.6, out], [help, stuck - 27], [go, stuck - 27], [go + (end + 47 - stuck) / 58, end + 20]];
     const push: Track = box.map(([a, v]) => [a, v - 14]); if (x !== null) b.prop("crate", x + (within(t, 2.9, 3.5) ? Math.sin(t * 40) * 0.6 : 0), 0); s.who("brown-helmet", push.map(([a, v], i) => [a, i ? v : out - 14]), { dir: t > 3.5 && t < help ? 0 : 2 }); s.mon("Aron", aron.map(([a, v], i) => [a, i === 3 ? stuck - 27 + (end + 20 - stuck) : v]), { dir: 2, pace: 4 });
-    s.burst("dust", 2.9, stuck - 6, 3, 10, 5, 0.5); s.sign("dots", 3, 4, stuck - 14); s.sign("alert", help, go, stuck - 14); if (x !== null && t > go) { s.dust(box); s.sign("heart", go + 0.2, go + 1.5, x - 27, 24); } s.me(t > 1.6 && t < go + 2 ? 1 : 0, hops(t, go + 0.2, 2, 4));
+    s.burst("dust", 2.9, stuck - 6, 3, 10, 5, 0.5); s.sign("dots", 2.9, 3.6, stuck - 14); s.sign("alert", help, go - 0.05, stuck - 14); if (x !== null && t > go) { s.dust(box); s.sign("heart", go + 0.55, go + 1.4, x - 27, 24); } s.me(t > 1.6 && t < go + 2 ? 1 : 0, hops(t, go + 0.2, 2, 4));
   } },
   { id: "a present", long: (s) => 3.4 + ((s.mark - 18 - s.out) / 96) * 2.1, play(s, b) {
     const { t, mark, out } = s, there = (mark - 18 - out) / 96, stay = there + 2.9, pia: Track = [[0, out - 14], [there, mark - 18], [stay, mark - 18], [stay + there, out]], x = where(pia, t)?.x ?? out, open = there + 1.2;
     s.dust(pia); s.who("brown-pigtails", pia, { dir: 2, up: hops(t, there + 0.1, 1, 4) + hops(t, open + 0.5, 3, 5) }); if (t < there + 0.4) b.prop("gift", x + 9, 5); else if (t < open + 0.1) b.prop("gift", mark - 9, 5); s.burst("star", open, mark - 9, 14, 20, 8, 0.8); s.flash("Skitty", open, mark - 36, 2); const cat: Track = [[open + 0.42, mark - 36], [stay + 0.3, mark - 36], [stay + 0.3 + there * 1.1, out]]; s.mon("Skitty", cat, { dir: 2, pace: 9, up: t < stay ? hops(t, open + 0.6, 3, 5) : 0 });
-    s.sign("dots", there + 0.5, open, mark); s.sign("heart", open + 0.4, stay, mark); s.me(t > there * 0.5 && t < stay + 0.5 ? 1 : 0, hops(t, open + 0.4, 3, 5));
+    s.sign("dots", there + 0.45, open - 0.15, mark); s.sign("heart", open + 0.55, stay - 0.2, mark); s.me(t > there * 0.5 && t < stay + 0.5 ? 1 : 0, hops(t, open + 0.4, 3, 5));
   } },
 ];
 

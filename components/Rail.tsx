@@ -17,6 +17,7 @@ const nav: { href: string; label: string; icon: IconName }[] = [
   { href: "/projects", label: "Projects", icon: "projects" },
   { href: "/experience", label: "Experience", icon: "experience" },
   { href: "/achievements", label: "Achievements", icon: "achievements" },
+  { href: "/testimonials", label: "Testimonials", icon: "testimonials" },
 ];
 const row = "pixel flex w-full items-center gap-2.5 py-[5px] text-left text-[14px] leading-5 transition-colors hover:text-ink max-lg:gap-3.5 max-lg:py-3 max-lg:text-[17px]";
 
@@ -49,7 +50,7 @@ export function Rail() {
         {nav.map(({ href, label, icon }) => (
           <li key={href}><Link href={href} onClick={go(href)} aria-current={path === href ? "page" : undefined} className={`${row} ${path === href ? "text-ink" : ""}`}><Icon name={icon} />{label}</Link></li>
         ))}
-        <li><button type="button" onClick={() => leave(() => setChatOpen("play"))} className={row}><Icon name="play" />Visit the town</button></li>
+        <li><button type="button" onClick={() => leave(() => setChatOpen("play"))} className={row}><Icon name="play" />Visit my lobby</button></li>
       </ul>
       <div className="rule my-3 max-lg:my-2.5 max-lg:invisible" />
       <ul>

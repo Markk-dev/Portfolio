@@ -44,6 +44,13 @@ export function openLife(art: Art) {
   const flame = (g: G, now: number) => { if (!camp) return; const x = camp.x * TILE + 8, y = (camp.y + 1) * TILE - 7; stamp(g, FLAME[Math.floor(now / 130) % 3], x - 3, y - 6); };
   const corner = (t: { art: string; x: number; y: number; h: number }) => [t.x * TILE, (t.y + t.h) * TILE - at[t.art][3]] as const;
   const near = (v: View, x: number, y: number, r = 24) => x > v.x - r && y > v.y - r && x < v.x + v.w + r && y < v.y + v.h + r;
+  /** Precomputed deterministic seeds for falling leaves/snow so above() avoids 800+ Math.sin calls per frame. */
+  const driftSeeds = Array.from({ length: 210 }, (_, i) => ({
+    speed: 0.7 + chance(i) * 0.6,
+    x0: chance(i + 40) * WIDE,
+    y0: chance(i + 80) * HIGH,
+    kind: chance(i + 200),
+  }));
 
   return {
     /** What lies flat on the grass: a picnic blanket near Tess. */
@@ -89,25 +96,36 @@ export function openLife(art: Art) {
     },
 
     /** Over the rooftops: smoke, butterflies, birds passing by, and whatever the wind carries. Drawn before it gets dark. */
-    above(g: G, now: number, v: View, night: number, day: Festival | null) {
-      if (chimney) { const [x, y] = corner(chimney); for (let i = 0; i < 5; i++) { const q = (now / 5200 + i / 5) % 1, r = 1.5 + q * 4, px = x + 62 + q * q * 20 + Math.sin(now / 900 + i) * 1.4, py = y + 1 - q * 30; g.globalAlpha = (1 - q) * 0.62; g.fillStyle = TONE[5]; g.fillRect(Math.round(px - r), Math.round(py - r / 2), Math.round(r * 2), Math.round(r)); g.fillRect(Math.round(px - r / 2), Math.round(py - r), Math.round(r), Math.round(r * 2)); } g.globalAlpha = 1; }
+    above(g: G, now: number, v: View, night: number, day: Festival | null, lite = false) {
+      if (chimney) {
+        const [x, y] = corner(chimney);
+        if (near(v, x + 68, y - 14, 48)) {
+          for (let i = 0; i < 5; i++) { const q = (now / 5200 + i / 5) % 1, r = 1.5 + q * 4, px = x + 62 + q * q * 20 + Math.sin(now / 900 + i) * 1.4, py = y + 1 - q * 30; g.globalAlpha = (1 - q) * 0.62; g.fillStyle = TONE[5]; g.fillRect(Math.round(px - r), Math.round(py - r / 2), Math.round(r * 2), Math.round(r)); g.fillRect(Math.round(px - r / 2), Math.round(py - r), Math.round(r), Math.round(r * 2)); }
+          g.globalAlpha = 1;
+        }
+      }
       // a fish jumps out of the sea now and then
-      { const k = Math.floor(now / 7600), q = (now - k * 7600) / 850, x = v.x + v.w * (0.2 + chance(k) * 0.6), y = 43 * TILE + 4 + chance(k + 3) * 18, side = chance(k + 5) > 0.5 ? 1 : -1;
-        if (q < 1.7 && near(v, x, y) && x < 56 * TILE) { if (q < 1) stamp(g, FISH, x - 4 + side * (q - 0.5) * 20, y - 6 - Math.sin(q * Math.PI) * 15, side < 0); g.fillStyle = TONE[5]; for (const [from, dx] of [[0, -9], [0.95, 9]]) { const r = (q - from) / 0.7; if (r > 0 && r < 1) { g.globalAlpha = 1 - r; const cx = Math.round(x + side * dx), s = Math.round(3 + r * 7); g.fillRect(cx - s, y, 3, 1); g.fillRect(cx + s - 3, y, 3, 1); g.fillRect(cx - s + 3, y - 2, s * 2 - 6, 1); g.fillRect(cx - s + 3, y + 2, s * 2 - 6, 1); } } g.globalAlpha = 1; } }
+      if (v.y + v.h > 41 * TILE) {
+        const k = Math.floor(now / 7600), q = (now - k * 7600) / 850, x = v.x + v.w * (0.2 + chance(k) * 0.6), y = 43 * TILE + 4 + chance(k + 3) * 18, side = chance(k + 5) > 0.5 ? 1 : -1;
+        if (q < 1.7 && near(v, x, y) && x < 56 * TILE) { if (q < 1) stamp(g, FISH, x - 4 + side * (q - 0.5) * 20, y - 6 - Math.sin(q * Math.PI) * 15, side < 0); g.fillStyle = TONE[5]; for (const [from, dx] of [[0, -9], [0.95, 9]]) { const r = (q - from) / 0.7; if (r > 0 && r < 1) { g.globalAlpha = 1 - r; const cx = Math.round(x + side * dx), s = Math.round(3 + r * 7); g.fillRect(cx - s, y, 3, 1); g.fillRect(cx + s - 3, y, 3, 1); g.fillRect(cx - s + 3, y - 2, s * 2 - 6, 1); g.fillRect(cx - s + 3, y + 2, s * 2 - 6, 1); } } g.globalAlpha = 1; }
+      }
       if (night < 0.5) {
         for (const [i, [x, y]] of patches.entries()) {
+          if (!near(v, x, y, 32)) continue;
           const t = now / 1000 + i * 7.3, away = Math.max(0, Math.sin(t * 0.33)), px = x + Math.sin(t * 0.9) * 22 * away + Math.sin(t * 2.3) * 5 * away, py = y - 3 + Math.cos(t * 0.7) * 11 * away - Math.abs(Math.sin(t * 3.1)) * 4 * away; if (!near(v, px, py, 6)) continue;
           stamp(g, WINGS[away ? [0, 1, 2, 1][Math.floor(now / 85 + i) % 4] : Math.floor(now / 900 + i) % 2 ? 0 : 2], px - 2, py - 1);
         }
         // a few birds cross the sky, with their shadows on the ground
         const k = Math.floor(now / 21_000), q = (now - k * 21_000) / 9000;
-        if (q < 1) { const right = chance(k) > 0.5, y0 = v.y + v.h * (0.12 + chance(k + 2) * 0.45); for (let i = 0; i < 5; i++) { const lag = Math.abs(i - 2) * 11, p = (v.w + 120) * q - 60 - lag, x = v.x + (right ? p : v.w - p), y = y0 + (i - 2) * 9 - q * 16, up = Math.floor(now / 170 + i * 1.7) % 3; g.fillStyle = "rgb(43 43 48 / .16)"; g.fillRect(Math.round(x) - 3, Math.round(y) + 46, 7, 2); stamp(g, PASSING[up], x - 4, y - 2); } }
+        if (q < 1) { const right = chance(k) > 0.5, y0 = v.y + v.h * (0.12 + chance(k + 2) * 0.45); for (let i = 0; i < 5; i++) { const lag = Math.abs(i - 2) * 11, p = (v.w + 120) * q - 60 - lag, x = v.x + (right ? p : v.w - p), y = y0 + (i - 2) * 9 - q * 16; if (!near(v, x, y + 20, 32)) continue; const up = Math.floor(now / 170 + i * 1.7) % 3; g.fillStyle = "rgb(43 43 48 / .16)"; g.fillRect(Math.round(x) - 3, Math.round(y) + 46, 7, 2); stamp(g, PASSING[up], x - 4, y - 2); } }
       }
       // leaves on an ordinary day, and what suits the festival on the others. They live on the map, so they stay put when you walk
-      const [many, fall, side] = day === "christmas" ? [210, 15, 5] : day === "newyear" ? [150, 17, 6] : day === "valentine" ? [84, 9, 10] : day === "pahiyas" || day === "easter" ? [60, 9, 11] : [22, 8, 13];
+      const [baseMany, fall, side] = day === "christmas" ? [210, 15, 5] : day === "newyear" ? [150, 17, 6] : day === "valentine" ? [84, 9, 10] : day === "pahiyas" || day === "easter" ? [60, 9, 11] : [22, 8, 13];
+      const many = lite ? Math.ceil(baseMany * 0.55) : baseMany;
+      const s = now / 1000;
       for (let i = 0; i < many; i++) {
-        const speed = 0.7 + chance(i) * 0.6, s = now / 1000, x = (chance(i + 40) * WIDE + s * side * speed + Math.sin(s * 0.8 + i) * 6) % WIDE, y = (chance(i + 80) * HIGH + s * fall * speed) % HIGH; if (!near(v, x, y, 3) || (!day && (y > 37 * TILE || y < 7 * TILE))) continue;
-        const px = Math.round(x), py = Math.round(y), turn = Math.floor(s * 3 + i) % 4, kind = chance(i + 200);
+        const d = driftSeeds[i], x = (d.x0 + s * side * d.speed + Math.sin(s * 0.8 + i) * 6) % WIDE, y = (d.y0 + s * fall * d.speed) % HIGH; if (!near(v, x, y, 3) || (!day && (y > 37 * TILE || y < 7 * TILE))) continue;
+        const px = Math.round(x), py = Math.round(y), turn = Math.floor(s * 3 + i) % 4, kind = d.kind;
         if (day === "christmas") { if (kind > 0.72) { g.fillStyle = "rgb(43 43 48 / .16)"; g.fillRect(px, py + 2, 2, 1); } g.fillStyle = "#f4f4f6"; g.globalAlpha = kind > 0.4 ? 0.95 : 0.7; g.fillRect(px, py, kind > 0.72 ? 2 : 1, kind > 0.72 ? 2 : 1); g.globalAlpha = 1; }
         else if (day === "newyear") { g.fillStyle = TONE[kind > 0.6 ? 5 : kind > 0.3 ? 0 : 2]; g.fillRect(px, py, turn % 2 ? 2 : 1, turn % 2 ? 1 : 2); }
         else if (day === "valentine" && kind > 0.62) stamp(g, ["5.5", "555", ".5."], px, py);
@@ -118,11 +136,14 @@ export function openLife(art: Art) {
     /** After dark: fireflies, the light on the studio's mast, bats on Halloween and fireworks. "shells" is how many of those may be up at once, and 1 means a small one now and then. */
     after(g: G, now: number, v: View, night: number, day: Festival | null, shells = 0) {
       if (night < 0.35) return;
-      if (mast) { const [x, y] = corner(mast); if (Math.floor(now / 900) % 2) { g.fillStyle = "#ffffff"; g.fillRect(x + 60, y, 1, 2); g.globalAlpha = 0.3; g.fillRect(x + 59, y - 1, 3, 4); g.globalAlpha = 1; } }
+      if (mast) { const [x, y] = corner(mast); if (near(v, x + 60, y, 16) && Math.floor(now / 900) % 2) { g.fillStyle = "#ffffff"; g.fillRect(x + 60, y, 1, 2); g.globalAlpha = 0.3; g.fillRect(x + 59, y - 1, 3, 4); g.globalAlpha = 1; } }
       if (camp && near(v, camp.x * TILE, camp.y * TILE)) flame(g, now);
-      if (day !== "christmas") for (const [p, [x, y, w, h]] of PATCHES.entries()) for (let i = 0; i < 5; i++) {
-        const t = now / 1000 + i * 3.1 + p * 1.7, px = Math.round((x + chance(i + p * 9) * w) * TILE + Math.sin(t * 0.5) * 9), py = Math.round((y + chance(i + p * 9 + 4) * h) * TILE + Math.cos(t * 0.7) * 6 - 4), glow = Math.sin(t * 1.4); if (glow < 0.1 || !near(v, px, py, 3)) continue;
-        g.fillStyle = "#ffffff"; g.globalAlpha = glow * 0.28; g.fillRect(px - 1, py - 1, 3, 3); g.globalAlpha = glow; g.fillRect(px, py, 1, 1); g.globalAlpha = 1;
+      if (day !== "christmas") for (const [p, [x, y, w, h]] of PATCHES.entries()) {
+        if (x * TILE + w * TILE + 14 < v.x || x * TILE - 14 > v.x + v.w || y * TILE + h * TILE + 14 < v.y || y * TILE - 14 > v.y + v.h) continue;
+        for (let i = 0; i < 5; i++) {
+          const t = now / 1000 + i * 3.1 + p * 1.7, px = Math.round((x + chance(i + p * 9) * w) * TILE + Math.sin(t * 0.5) * 9), py = Math.round((y + chance(i + p * 9 + 4) * h) * TILE + Math.cos(t * 0.7) * 6 - 4), glow = Math.sin(t * 1.4); if (glow < 0.1 || !near(v, px, py, 3)) continue;
+          g.fillStyle = "#ffffff"; g.globalAlpha = glow * 0.28; g.fillRect(px - 1, py - 1, 3, 3); g.globalAlpha = glow; g.fillRect(px, py, 1, 1); g.globalAlpha = 1;
+        }
       }
       if (day === "halloween") for (let i = 0; i < 4; i++) { const t = now / 1000 + i * 2.6, x = v.x + v.w * (0.5 + Math.sin(t * 0.31 + i) * 0.44), y = v.y + v.h * (0.3 + Math.sin(t * 0.53 + i * 2) * 0.2) + Math.sin(t * 5) * 3, f = BAT[Math.floor(now / 110 + i) % 2]; for (const [dx, dy] of [[-1, 0], [1, 0], [0, -1], [0, 1]]) { g.globalAlpha = 0.5; stamp(g, f.map((r) => r.replaceAll("0", "3")), x + dx, y + dy); } g.globalAlpha = 1; stamp(g, f, x, y); }
       if (shells) for (let i = 0; i < shells; i++) {

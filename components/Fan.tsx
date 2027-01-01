@@ -29,9 +29,23 @@ export function Fan({ cards }: { cards: Project[] }) {
             <article key={p.id} data-tour={active ? "front-card" : undefined} className={`group/card absolute inset-x-0 mx-auto h-[318px] w-[min(268px,72vw)] drop-shadow-[0_22px_24px_rgb(0_0_0/.3)] transition-[translate,rotate,scale] duration-600 ease-[cubic-bezier(.2,.8,.2,1)] ${seats[seat]}`}>
               {/* the front of the ticket */}
               <div inert={!active} className="ticket flex flex-col">
-                <div className="flex items-start justify-between">
-                  <img src={`/icons/${p.id}.png`} alt="" width={48} height={48} className="rounded-[12px]" />
-                  <span className="font-mono text-[11px] leading-5 text-[#8d8d96]">{p.year}</span>
+                <div className="flex items-start justify-between gap-3">
+                  <img src={`/icons/${p.id}.png`} alt="" width={48} height={48} className="shrink-0 rounded-[12px]" />
+                  <div className="flex flex-col items-end gap-1.5">
+                    <span className="font-mono text-[11px] leading-4 text-[#8d8d96]">{p.year}</span>
+                    {p.badges.length > 0 && (
+                      <div className="flex flex-wrap justify-end gap-1.5">
+                        {p.badges.map((b) => (
+                          <span
+                            key={b.label}
+                            className={`pill ${b.solid ? "border-[#f4f4f5]! bg-[#f4f4f5]! text-[#111113]!" : "border-[#3a3a42]! text-[#a6a6af]!"}`}
+                          >
+                            {b.label}
+                          </span>
+                        ))}
+                      </div>
+                    )}
+                  </div>
                 </div>
                 <h3 className="pixel mt-4 text-[27px] leading-8 text-[#f4f4f5]!">{p.name}</h3>
                 <p className="mt-1.5 text-[13.5px] leading-[20px] text-[#a6a6af]">{p.line}</p>

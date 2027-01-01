@@ -67,13 +67,14 @@
   .kbd { font-family: var(--font-mono); font-size: 10px; line-height: 14px; padding: 0 5px; border: 1px solid var(--color-edge); border-radius: 4px; background: var(--color-raise); color: var(--color-mute); }
   .rule { height: 1px; background: linear-gradient(90deg, transparent, var(--color-line) 28% 72%, transparent); }
   .dots { background: radial-gradient(circle, var(--color-edge) 1px, transparent 1.3px) 0 0 / 13px 13px; }
-  .photo { filter: grayscale(1); transition: filter 500ms; }
-  :is(a, button):is(:hover, :focus-visible) .photo { filter: none; }
-  @media (hover: none) { .photo { filter: none; } }
-  /* the portrait's fine dots, laid over a picture. Strongest in the mid tones, gone on hover */
+  .photo { filter: grayscale(1) brightness(.91) contrast(1.06); transition: filter 850ms cubic-bezier(.42, 0, .58, 1); }
+  :is(a, button, .group):is(:hover, :focus-visible) .photo,
+  .group:has(:focus-visible) .photo { filter: grayscale(0) brightness(1) contrast(1); }
+  /* the portrait's fine dots, laid over a picture. Strongest in the mid tones, eases out and back in as a dither wave on hover */
   .dither { position: relative; display: block; }
-  .dither::after { content: ""; position: absolute; inset: 0; border-radius: inherit; background: url("/dither.png") 0 0 / 4px 4px; mix-blend-mode: overlay; opacity: .42; pointer-events: none; transition: opacity 500ms; }
-  :is(a, button):is(:hover, :focus-visible) .dither::after { opacity: 0; }
+  .dither::after { content: ""; position: absolute; inset: 0; border-radius: inherit; background: url("/dither.png") 0 0 / 4px 4px; mix-blend-mode: overlay; opacity: .5; pointer-events: none; transition: opacity 850ms cubic-bezier(.42, 0, .58, 1); }
+  :is(a, button, .group):is(:hover, :focus-visible) .dither::after,
+  .group:has(:focus-visible) .dither::after { opacity: 0; }
   /* a box with stepped corners, like an old handheld's text box. --step is the size of one pixel */
   .pixel-box { --step: 2px; --faint: color-mix(in srgb, var(--color-ink) 26%, transparent); background: var(--color-bg); margin: var(--step); box-shadow: 0 calc(var(--step) * -1) var(--color-ink), 0 var(--step) var(--color-ink), calc(var(--step) * -1) 0 var(--color-ink), var(--step) 0 var(--color-ink), 0 calc(var(--step) * -4) 0 calc(var(--step) * -2) var(--faint), 0 calc(var(--step) * 4) 0 calc(var(--step) * -2) var(--faint), calc(var(--step) * -4) 0 0 calc(var(--step) * -2) var(--faint), calc(var(--step) * 4) 0 0 calc(var(--step) * -2) var(--faint); }
   /* a chat message: stepped corners, a stepped tail towards whoever is speaking, and a band of shade at the foot. --p is one pixel */
@@ -87,6 +88,53 @@
   .ticket-side { --rim: #2e2e35; --face: #0f0f12; color: #8d8d96; }
   .ticket-tear { position: absolute; left: 20px; right: 20px; bottom: 100px; height: 4px; background: radial-gradient(circle, #4b4b55 1.1px, #0000 1.5px) 0 0 / 8px 4px round; }
   .card { background: linear-gradient(160deg, var(--color-raise), var(--color-bg) 78%); border: 1px solid var(--color-line); }
+}
+
+/* the dithered photos ease out to color and back into monochrome as a Bayer dot wave */
+@property --dither-p { syntax: "<number>"; inherits: false; initial-value: 1.02; }
+@supports ((backdrop-filter: grayscale(1)) or (-webkit-backdrop-filter: grayscale(1))) and ((mask-image: linear-gradient(#000, #000)) or (-webkit-mask-image: linear-gradient(#000, #000))) {
+  .dither:has(.photo) { isolation: isolate; overflow: hidden; }
+  .dither:has(.photo) .photo { filter: none; transition: none; }
+  .dither:has(.photo)::before,
+  .dither::after {
+    --dither-p: 1.02;
+    --dither-soft: 560px;
+    --dither-tile: 40px;
+    image-rendering: pixelated;
+    transition: --dither-p 720ms cubic-bezier(.42, 0, .58, 1);
+    mask:
+      linear-gradient(#000 0 0) 0 -1px / 100% max(1px, calc(var(--dither-p) * (100% + var(--dither-soft)) - var(--dither-soft) + 1px)) no-repeat,
+      url("/menu-dither.png") 0 calc(var(--dither-p) * (100% + 2 * var(--dither-soft)) - var(--dither-soft)) / var(--dither-tile) var(--dither-soft) repeat-x,
+      linear-gradient(transparent, transparent);
+  }
+  .dither:has(.photo)::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    z-index: 1;
+    border-radius: inherit;
+    pointer-events: none;
+    -webkit-backdrop-filter: grayscale(1) brightness(.91) contrast(1.06);
+    backdrop-filter: grayscale(1) brightness(.91) contrast(1.06);
+  }
+  .dither:has(.photo)::after {
+    z-index: 2;
+  }
+  :is(a, button, .group):is(:hover, :focus-visible) .dither:has(.photo)::before,
+  .group:has(:focus-visible) .dither:has(.photo)::before {
+    --dither-p: 0.01;
+    transition: --dither-p 850ms cubic-bezier(.42, 0, .58, 1);
+  }
+  :is(a, button, .group):is(:hover, :focus-visible) .dither::after,
+  .group:has(:focus-visible) .dither::after {
+    --dither-p: 0.01;
+    opacity: .5;
+    transition: --dither-p 850ms cubic-bezier(.42, 0, .58, 1);
+  }
+}
+@media (hover: none) {
+  .photo { filter: none; }
+  .dither:has(.photo)::before { display: none; }
 }
 
 /* the phone menu covers the screen. It opens and closes as a wave of dots: a mask that is full above, empty below, and moves down in whole blocks of 8 dots, so that the dots stay where they are */

@@ -5,6 +5,7 @@ import { openLens } from "./lens";
 import { openMarker } from "./marker";
 import { openFarewell } from "./farewell";
 import { openShore, sinks } from "./shore";
+import { FrameBudget, SpatialGrid, compactInPlace, detectDeviceProfile, inFrustum, pointInFrustum, type Frustum } from "./cull";
 import { ARRIVE, BALL_SPOTS, CAVE, DOORS, EDGE, H, HANGOUTS, STEP, TILE, W, blocked, clearLine, ground, hill, inShore, inTall, inWater, lilies, NOOKS, nudge, perch, perched, pointClear, readable, route, routeFree, smoothWaypoints, stroll, things, type Dir } from "./map";
 import {
   FLOWERS,
@@ -64,9 +65,44 @@ type Hooks = {
 };
 
 const TREES = new Set(["spruce", "round", "slim", "palm"]);
+type StandingProp = {
+  art: string;
+  x: number;
+  y: number;
+  drawX: number;
+  drawY: number;
+  a: readonly [number, number, number, number];
+  isTree: boolean;
+  isFountain: boolean;
+};
 /** Everything that stands around, with the middle of its foot in pixels. */
-const standing = [...things.map((t) => { const [i, j] = nudge(t); return { art: t.art, x: (t.x + t.w / 2) * TILE + i, y: (t.y + t.h) * TILE + j }; }), ...perched.map((p) => ({ ...p }))];
-const WALK = 235, RUN = 135, ACT = 1500, SAY = 6500, ALOUD = 4, IDLE_WAIT = 3800;
+const rawStanding = [
+  ...things.map((t) => { const [i, j] = nudge(t); return { art: t.art, x: (t.x + t.w / 2) * TILE + i, y: (t.y + t.h) * TILE + j }; }),
+  ...perched.map((p) => ({ ...p })),
+];
+let cachedStandingGrid: SpatialGrid<StandingProp> | null = null;
+/** Lazily builds the 128px spatial grid once `at` has been populated by `loadArt()`. */
+function getStandingGrid(): SpatialGrid<StandingProp> {
+  if (cachedStandingGrid) return cachedStandingGrid;
+  const grid = new SpatialGrid<StandingProp>(W * TILE, H * TILE, 128);
+  for (const t of rawStanding) {
+    const a = at[t.art];
+    if (!a) continue;
+    const drawX = Math.round(t.x - a[2] / 2);
+    const drawY = t.y - a[3];
+    grid.insert({ ...t, a, drawX, drawY, isTree: TREES.has(t.art), isFountain: t.art === "fountain" }, drawX - 2, drawY, a[2] + 4, a[3]);
+  }
+  cachedStandingGrid = grid;
+  return grid;
+}
+
+const flowerGrid = new SpatialGrid<(typeof FLOWERS)[number]>(W * TILE, H * TILE, 128);
+for (const f of FLOWERS) flowerGrid.insert(f, f[0] * TILE, f[1] * TILE, TILE, TILE);
+
+type IndexedLily = readonly [i: number, x: number, y: number];
+const lilyGrid = new SpatialGrid<IndexedLily>(W * TILE, H * TILE, 128);
+for (const [i, [x, y]] of lilies.entries()) lilyGrid.insert([i, x, y], x * TILE - 10, y * TILE, 16, 8);
+const WALK = 235, RUN = 135, ACT = 1500, SAY = 6500, ALOUD = 4, IDLE_WAIT = 8000;
 type Spot = [number, number];
 /** How long somebody takes to disappear into a house, in milliseconds. */
 const DOORWAY = 260;
@@ -167,14 +203,26 @@ export function openTown(canvas: HTMLCanvasElement, art: Art, hooks: Hooks, visi
   let evolution: { slot: number; at: number } | null = null;
   let idleSince = performance.now(), pairTurn = 0, social: Social | null = null;
   let wild: Wild | null = null;
-  let puffs: { x: number; y: number; at: number; seed: number }[] = [];
-  let dusts: { x: number; y: number; dx: number; dy: number; at: number }[] = [];
-  let ripples: { x: number; y: number; at: number; splash: boolean }[] = [];
-  let motes: { x: number; y: number; at: number; bolt: boolean }[] = [];
+  const puffs: { x: number; y: number; at: number; seed: number }[] = [];
+  const dusts: { x: number; y: number; dx: number; dy: number; at: number }[] = [];
+  const ripples: { x: number; y: number; at: number; splash: boolean }[] = [];
+  const motes: { x: number; y: number; at: number; bolt: boolean }[] = [];
   const farewell = openFarewell((x, y, dx, now) => { if (!inShore(Math.floor(x / TILE), Math.floor((y - 4) / TILE))) dusts.push({ x, y: y - 1, dx, dy: -1, at: now }); });
-  let flaps: { x: number; y: number; at: number; span: number }[] = [];
+  const flaps: { x: number; y: number; at: number; span: number }[] = [];
+  const device = detectDeviceProfile();
+  const budget = new FrameBudget(device.initialLite || !visitor);
+  const standingGrid = getStandingGrid();
+  const visibleStanding: StandingProp[] = [];
+  const visibleFlowers: (typeof FLOWERS)[number][] = [];
+  const visibleLilies: IndexedLily[] = [];
+  const renderList: Item[] = [];
+  let nearBuf = new Float32Array(0);
+  let skyImg: ImageData | null = null;
+  let nightKey = "";
+  let nightStep = 1;
+  let paused = false;
   let veil: CanvasPattern | null = null, edge: HTMLCanvasElement | null = null, rim = [1, 1], sharp = 1;
-  let scale = 2, vw = 0, vh = 0, camX = 0, camY = 0, dip = 0, last = 0, frame = 0, stopped = false;
+  let scale = 2, vw = 0, vh = 0, camX = 0, camY = 0, dip = 0, last = 0, frame = 0, stopped = false, tourTime = 0;
 
   const melt = (w: number, h: number, round: number, deep: number) => {
     const e = document.createElement("canvas"); e.width = w; e.height = h;
@@ -206,11 +254,17 @@ export function openTown(canvas: HTMLCanvasElement, art: Art, hooks: Hooks, visi
   let roomEdge: HTMLCanvasElement | null = null;
 
   const resize = (wanted?: number) => {
-    const box = canvas.getBoundingClientRect(), across = wanted ?? (box.width < 520 ? 240 : visitor ? 290 : 330), dpr = Math.min(3, devicePixelRatio || 1), w = Math.max(1, Math.round(box.width * dpr)), h = Math.max(1, Math.round(box.height * dpr));
+    const box = canvas.getBoundingClientRect(), across = wanted ?? (box.width < 520 ? 240 : visitor ? 290 : 330), dpr = Math.min(device.dprCap, devicePixelRatio || 1), w = Math.max(1, Math.round(box.width * dpr)), h = Math.max(1, Math.round(box.height * dpr));
     if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; }
     const tall = vh; scale = Math.max(1, Math.round(w / across)); vw = w / scale; vh = h / scale;
     if (scene === "town" && me && tall) dip += (vh - tall) / 2; // when the keyboard opens the view stays where it is, and then glides
-    dark.width = Math.ceil(vw) + 1; dark.height = Math.ceil(vh) + 1;
+    const dw = Math.ceil(vw) + 1, dh = Math.ceil(vh) + 1;
+    if (dark.width !== dw || dark.height !== dh) {
+      dark.width = dw; dark.height = dh;
+      nearBuf = new Float32Array(dw * dh);
+      skyImg = d.createImageData(dw, dh);
+      nightKey = "";
+    }
     const n = Math.max(3, Math.round(4 * dpr)), dot = document.createElement("canvas"); dot.width = dot.height = n;
     const v = dot.getContext("2d")!, px = v.createImageData(n, n);
     for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) { const k = 128 + 127 * Math.cos((i / n) * Math.PI * 2) * Math.cos((j / n) * Math.PI * 2); px.data.set([k, k, k, 255], (j * n + i) * 4); }
@@ -289,7 +343,7 @@ export function openTown(canvas: HTMLCanvasElement, art: Art, hooks: Hooks, visi
       const t = now - social.at;
       if (social.phase === "gather" && t >= 850) { social.phase = "chat"; social.at = now; }
       else if (social.phase === "chat" && t >= social.duration) { social.phase = "return"; social.at = now; }
-      else if (social.phase === "return" && t >= 580) { social = null; idleSince = now - 800; }
+      else if (social.phase === "return" && t >= 580) { social = null; idleSince = now; }
       else if (social.phase === "shock" && t >= 540) { social.phase = "settle"; social.at = now; }
       else if (social.phase === "settle" && t >= 380) { social = null; idleSince = now; }
       return;
@@ -344,7 +398,7 @@ export function openTown(canvas: HTMLCanvasElement, art: Art, hooks: Hooks, visi
         txB: mx + (leftIsA ? halfGap : -halfGap),
         tyB: my,
         kind,
-        duration: 4800 + (pairTurn % 3) * 600,
+        duration: 5800 + (pairTurn % 3) * 900,
       };
     } else {
       // Single Pokémon in party: gently steps ~11px aside to sniff/hum calmly until trainer moves
@@ -362,7 +416,7 @@ export function openTown(canvas: HTMLCanvasElement, art: Art, hooks: Hooks, visi
         tyA: safe ? ty : pA.y,
         txB: pA.x, tyB: pA.y,
         kind,
-        duration: 4400,
+        duration: 5200,
       };
     }
   };
@@ -863,7 +917,7 @@ export function openTown(canvas: HTMLCanvasElement, art: Art, hooks: Hooks, visi
     if (inTall(s.x, s.y) || (s.t < 0.5 && inTall(s.fx, s.fy))) grass(g, art, Math.round(p.x / TILE), Math.round(p.y / TILE), s.t < 1 ? (s.foot ? 0 : 2) : 1, true);
   };
   type Item = { y: number; draw: () => void };
-  const mates = (s: Someone, now: number, list: Item[]) => {
+  const mates = (s: Someone, now: number, list: Item[], view: Frustum, lite: boolean) => {
     const joy = (now - s.act) / ACT, talking = s === me && reading;
     const PING_PONG = [0, 1, 2, 1] as const;
     const CHEER_SEQ = [0, 1, 2, 3, 2, 1] as const;
@@ -884,6 +938,7 @@ export function openTown(canvas: HTMLCanvasElement, art: Art, hooks: Hooks, visi
       if (soc) {
         const isA = soc.a === i;
         const pos = socialPos(soc, isA, now);
+        if (!inFrustum(view, pos.x - sz, pos.y - sz - 24, sz * 2, sz * 2 + 32)) return;
         const st = now - soc.at;
         let dx = 0, dy = 0, animFrame = 0, bubble: readonly [number, number, number, number] | null = null;
         let dir: Dir = isA ? (soc.b >= 0 ? (soc.txA <= soc.txB ? 2 : 1) : 1) : (soc.txB <= soc.txA ? 2 : 1);
@@ -894,21 +949,23 @@ export function openTown(canvas: HTMLCanvasElement, art: Art, hooks: Hooks, visi
           animFrame = flies ? PING_PONG[Math.floor(now / 260 + i) % 4] : (Math.floor(now / 180 + i) % 2);
           dy = flies ? Math.sin(now / 360 + i) * 1.5 : -Math.abs(Math.sin((st / 850) * Math.PI * 3)) * 1.5;
         } else if (soc.phase === "chat") {
-          // Calm, cute turn-taking interaction between the two Pokémon!
-          const turn = Math.floor(st / 1300) % 4;
+          // Calm, cute turn-taking interaction with breathing space between emote bubbles
+          const turnLen = 1900;
+          const turn = Math.floor(st / turnLen) % 4;
           const myTurn = soc.b < 0 ? turn % 2 === 0 : (turn === 0 && isA) || (turn === 1 && !isA) || (turn === 2 && isA) || turn === 3;
-          const localQ = (st % 1300) / 1300;
+          const localQ = (st % turnLen) / turnLen;
+          const showBubble = localQ >= 0.12 && localQ < 0.65;
           if (myTurn) {
             animFrame = soc.kind === "play" && turn >= 2 ? (localQ < 0.5 ? 2 : 1) : (localQ < 0.55 ? 1 : 0);
             if (soc.kind === "chat") {
-              bubble = turn === 0 ? at.dots : turn === 1 ? at.heart : turn === 2 ? at.dots : at.heart;
+              if (showBubble) bubble = turn === 0 ? at.dots : turn === 1 ? at.heart : turn === 2 ? at.dots : at.heart;
               if (turn === 1 || turn === 3) dy = -Math.abs(Math.sin(localQ * Math.PI)) * 2.2;
             } else if (soc.kind === "sing") {
-              bubble = at.note;
+              if (showBubble) bubble = at.note;
               dx = Math.sin(localQ * Math.PI * 2) * 1.2;
               dy = flies ? Math.sin(now / 360 + i) * 1.8 : -Math.abs(Math.sin(localQ * Math.PI * 2)) * 1.4;
             } else {
-              bubble = turn === 0 ? at.dots : at.star;
+              if (showBubble) bubble = turn === 0 ? at.dots : at.star;
               dx = (dir === 2 ? 1 : -1) * Math.sin(localQ * Math.PI) * 2.2;
               dy = -Math.abs(Math.sin(localQ * Math.PI * 2)) * 2.4;
             }
@@ -1018,6 +1075,8 @@ export function openTown(canvas: HTMLCanvasElement, art: Art, hooks: Hooks, visi
         if (isCheered) bob = -Math.abs(Math.sin(cheerQ * Math.PI * 2)) * 4;
 
         const x = st.x + live.ox, y = st.y + live.oy + bob;
+        if (!inFrustum(view, x - sz - 18, y - sz - 24, sz * 2 + 36, sz * 2 + 48)) return;
+        if (lite && deform) deform = { ...deform, slices: deform.kind === "serpent" ? 8 : 6 };
         const velDir: Dir = st.vx > 0.35 ? 2 : st.vx < -0.35 ? 1 : s.dir;
         const dir = facing(s, i, velDir);
         const wakeSnap = st.wake;
@@ -1129,7 +1188,7 @@ export function openTown(canvas: HTMLCanvasElement, art: Art, hooks: Hooks, visi
       }
 
       const soft = mon.gait === "heavy_stomp" ? 0.45 : 0.55; // lively, but never a show
-      hop *= soft; tilt *= 0.4; offX *= 0.32; offY *= 0.32; stretchX = 1 + (stretchX - 1) * 0.5; stretchY = 1 + (stretchY - 1) * 0.5; if (deform) deform = { ...deform, phase: deform.kind === "inch" ? deform.phase : deform.phase * 0.5, amp: deform.amp * 0.34 };
+      hop *= soft; tilt *= 0.4; offX *= 0.32; offY *= 0.32; stretchX = 1 + (stretchX - 1) * 0.5; stretchY = 1 + (stretchY - 1) * 0.5; if (deform) deform = { ...deform, phase: deform.kind === "inch" ? deform.phase : deform.phase * 0.5, amp: deform.amp * 0.34, ...(lite ? { slices: deform.kind === "serpent" ? 8 : 6 } : {}) };
       if (isCheered) { hop += Math.abs(Math.sin(cheerQ * Math.PI * 2)) * 3; tilt = 0; }
       else if (acting) { hop += Math.abs(Math.sin(joy * Math.PI * 3)) * 2; }
 
@@ -1137,6 +1196,7 @@ export function openTown(canvas: HTMLCanvasElement, art: Art, hooks: Hooks, visi
       const lift = (st.carryLift ?? 0) * carried;
       const carrierIndex = carried > 0 ? carrierFor(s.team, i) : -1;
       const carrier = carrierIndex >= 0 ? s.mates[carrierIndex] : undefined;
+      if (!inFrustum(view, x - sz - 10, y - sz - 18, sz * 2 + 20, sz * 2 + 26) && (!carrier || !inFrustum(view, carrier.x - sz - 10, carrier.y - sz - 18, sz * 2 + 20, sz * 2 + 26))) return;
       const surface = isWaterMon(mon) && inWater(Math.floor(st.x / TILE), Math.floor((st.y - 4) / TILE))
         ? surfaceAnchor(st.x, st.y, now, i) : null;
       const ride = carrier ? surfaceAnchor(carrier.x, carrier.y, now, carrierIndex) : null;
@@ -1380,19 +1440,61 @@ export function openTown(canvas: HTMLCanvasElement, art: Art, hooks: Hooks, visi
   const lamps = things.filter((t) => t.art === "lamp" || t.art === "fire"), homes = things.filter((t) => panes[t.art]);
   let glow: Float32Array | null = null;
   const shine = (to: Float32Array, wide: number, high: number, x: number, y: number, r: number, s: number) => {
-    for (let j = Math.max(0, Math.ceil(y - r)); j < Math.min(high, y + r); j++) for (let i = Math.max(0, Math.ceil(x - r)); i < Math.min(wide, x + r); i++) { const q = 1 - Math.hypot(i - x, j - y) / r; if (q > 0) to[j * wide + i] += q * s; }
-  };
-  const evening = (deep: number) => {
-    const w = dark.width, h = dark.height, ox = Math.floor(camX), oy = Math.floor(camY), wide = W * TILE, high = H * TILE;
-    if (!glow) { glow = new Float32Array(wide * high); for (const l of lamps) shine(glow, wide, high, l.x * TILE + 8, l.y * TILE + 2, 58, 1.5); for (const b of homes) shine(glow, wide, high, (b.x + b.w / 2) * TILE, (b.y + b.h) * TILE - 6, 58, 1); for (const l of worn.glow) shine(glow, wide, high, ...l); }
-    const near = new Float32Array(w * h), sky = d.createImageData(w, h), a = sky.data;
-    for (const s of [me, ...others.values()]) if (s) { const p = place(s); shine(near, w, h, p.x + 8 - ox, p.y + 6 - oy, 40, 0.95); }
-    for (let j = 0; j < h; j++) for (let i = 0; i < w; i++) {
-      const x = i + ox, y = j + oy, light = near[j * w + i] + (x >= 0 && y >= 0 && x < wide && y < high ? glow[y * wide + x] : 0) + (BAYER[(y & 3) * 4 + (x & 3)] - 0.5) * 0.12;
-      a[(j * w + i) * 4 + 3] = deep * (light > 0.66 ? 0 : light > 0.44 ? 48 : light > 0.24 ? 96 : 140);
+    const r2 = r * r, invR = 1 / r;
+    const j0 = Math.max(0, Math.ceil(y - r)), j1 = Math.min(high, y + r);
+    const i0 = Math.max(0, Math.ceil(x - r)), i1 = Math.min(wide, x + r);
+    for (let j = j0; j < j1; j++) {
+      const dy = j - y, dy2 = dy * dy, row = j * wide;
+      for (let i = i0; i < i1; i++) {
+        const dx = i - x, d2 = dx * dx + dy2;
+        if (d2 < r2) to[row + i] += (1 - Math.sqrt(d2) * invR) * s;
+      }
     }
-    d.putImageData(sky, 0, 0); g.drawImage(dark, ox, oy);
-    for (const b of homes) { const t = at[b.art], x = b.x * TILE + (b.w * TILE - t[2]) / 2, y = (b.y + b.h) * TILE - t[3]; for (const [px, py, pw, ph] of panes[b.art]) g.drawImage(art.tiles, t[0] + px, t[1] + py, pw, ph, x + px, y + py, pw, ph); }
+  };
+  const evening = (deep: number, view: Frustum, lite: boolean) => {
+    const step = lite || !visitor ? 2 : 1;
+    const rawW = Math.ceil(vw) + 1, rawH = Math.ceil(vh) + 1;
+    const w = Math.ceil(rawW / step), h = Math.ceil(rawH / step);
+    const ox = Math.floor(camX / step) * step, oy = Math.floor(camY / step) * step, wide = W * TILE, high = H * TILE;
+    if (dark.width !== w || dark.height !== h || nightStep !== step) {
+      dark.width = w; dark.height = h; nightStep = step;
+      nearBuf = new Float32Array(w * h); skyImg = d.createImageData(w, h); nightKey = "";
+    }
+    if (!glow) { glow = new Float32Array(wide * high); for (const l of lamps) shine(glow, wide, high, l.x * TILE + 8, l.y * TILE + 2, 58, 1.5); for (const b of homes) shine(glow, wide, high, (b.x + b.w / 2) * TILE, (b.y + b.h) * TILE - 6, 58, 1); for (const l of worn.glow) shine(glow, wide, high, ...l); nightKey = ""; }
+    if (!skyImg || nearBuf.length !== w * h) { nearBuf = new Float32Array(w * h); skyImg = d.createImageData(w, h); nightKey = ""; }
+    // Collect only players whose 40px glow radius intersects the active frustum
+    const lights: [number, number][] = [];
+    let sig = `${ox},${oy},${step},${Math.round(deep * 100)}`;
+    if (me) {
+      const p = place(me), lx = p.x + 8, ly = p.y + 6;
+      if (pointInFrustum(view, lx, ly, 44)) { lights.push([(lx - ox) / step, (ly - oy) / step]); sig += `|${Math.round(lx)},${Math.round(ly)}`; }
+    }
+    for (const s of others.values()) {
+      const p = place(s), lx = p.x + 8, ly = p.y + 6;
+      if (pointInFrustum(view, lx, ly, 44)) { lights.push([(lx - ox) / step, (ly - oy) / step]); sig += `|${Math.round(lx)},${Math.round(ly)}`; }
+    }
+    if (sig !== nightKey) {
+      nearBuf.fill(0);
+      for (const [lx, ly] of lights) shine(nearBuf, w, h, lx, ly, 40 / step, 0.95);
+      const a = skyImg.data;
+      const gMap = glow;
+      for (let j = 0; j < h; j++) {
+        const y = j * step + oy, yOk = y >= 0 && y < high, bRow = ((y >> (step - 1)) & 3) * 4, gRow = y * wide, nRow = j * w;
+        for (let i = 0; i < w; i++) {
+          const x = i * step + ox;
+          const light = nearBuf[nRow + i] + (yOk && x >= 0 && x < wide ? gMap[gRow + x] : 0) + (BAYER[bRow + ((x >> (step - 1)) & 3)] - 0.5) * 0.12;
+          a[(nRow + i) * 4 + 3] = deep * (light > 0.66 ? 0 : light > 0.44 ? 48 : light > 0.24 ? 96 : 140);
+        }
+      }
+      d.putImageData(skyImg, 0, 0);
+      nightKey = sig;
+    }
+    g.drawImage(dark, ox, oy, w * step, h * step);
+    for (const b of homes) {
+      const t = at[b.art], x = b.x * TILE + (b.w * TILE - t[2]) / 2, y = (b.y + b.h) * TILE - t[3];
+      if (!inFrustum(view, x, y, t[2], t[3])) continue;
+      for (const [px, py, pw, ph] of panes[b.art]) g.drawImage(art.tiles, t[0] + px, t[1] + py, pw, ph, x + px, y + py, pw, ph);
+    }
   };
 
   let seenAt = 0; // when the last picture was drawn
@@ -1476,23 +1578,26 @@ export function openTown(canvas: HTMLCanvasElement, art: Art, hooks: Hooks, visi
   };
 
   const BEYOND = 44; // how far the camera may look past the borders of the map, so whoever stands there is not in the fade
-  const tour: Spot[] = [[29, 25], [38, 31], [47, 34], [37, 38], [22, 38], [17, 32], [11, 24], [19, 20], [28, 8], [45, 11], [36, 19]];
+  // Starts at [19.5, 20.6] (Mark's house & moving truck) to match the static preview WebP seamlessly.
+  const tour: Spot[] = [[19.5, 20.6], [29, 25], [38, 31], [47, 34], [37, 38], [22, 38], [17, 32], [11, 24], [28, 8], [45, 11], [36, 19]];
   const draw_ = (now: number) => {
     const look = currentLook(); g.imageSmoothingEnabled = false;
     if (scene === "truck") return truck(now);
     let fx: number, fy: number;
     if (me) { const p = place(me); fx = p.x + 8; fy = p.y + 2 + dip; }
-    else { const k = (now / 9000) % tour.length, i = Math.floor(k), q = clamp((k - i - 0.2) / 0.8, 0, 1), e = q * q * (3 - 2 * q), a = tour[i], b = tour[(i + 1) % tour.length]; fx = (a[0] + (b[0] - a[0]) * e) * TILE; fy = (a[1] + (b[1] - a[1]) * e) * TILE; }
+    else { const k = (tourTime / 9000) % tour.length, i = Math.floor(k), q = clamp((k - i - 0.2) / 0.8, 0, 1), e = q * q * (3 - 2 * q), a = tour[i], b = tour[(i + 1) % tour.length]; fx = (a[0] + (b[0] - a[0]) * e) * TILE; fy = (a[1] + (b[1] - a[1]) * e) * TILE; }
     camX = vw > W * TILE ? snap((W * TILE - vw) / 2) : clamp(snap(fx) - snap(vw / 2), -BEYOND, snap(W * TILE - vw) + BEYOND); camY = vh > H * TILE ? snap((H * TILE - vh) / 2) : clamp(snap(fy) - snap(vh / 2), 0, snap(H * TILE - vh));
+    const view: Frustum = { x: camX, y: camY, w: vw, h: vh };
+    const lite = budget.lite;
     g.setTransform(1, 0, 0, 1, 0, 0); g.clearRect(0, 0, canvas.width, canvas.height); g.fillStyle = GREY[1]; g.fillRect(0, 0, canvas.width, canvas.height);
     g.setTransform(scale, 0, 0, scale, -Math.round(camX * scale), -Math.round(camY * scale));
-    const sees = (x: number, y: number, w: number, h: number) => x < camX + vw && y < camY + vh && x + w > camX && y + h > camY;
+    const sees = (x: number, y: number, w: number, h: number) => inFrustum(view, x, y, w, h);
     const sx = Math.max(0, Math.floor(camX)), sy = Math.max(0, Math.floor(camY)), sw = Math.min(W * TILE - sx, Math.ceil(camX + vw) + 2 - sx), sh = Math.min(H * TILE - sy, Math.ceil(vh) + 2);
     if (look.day !== today || look.snowmen !== snowmen) {
       if (snowmen && !look.snowmen) for (const [, x, y] of SNOW) for (let i = -2; i < 3; i++) dusts.push({ x: x * TILE + 8 + i * 5, y: (y + 1) * TILE - (i & 1) * 9, dx: i * 3, dy: -3, at: now + Math.abs(i) * 40 }); // it is midnight, and they are off
-      today = look.day; snowmen = look.snowmen; worn = outfit(art, today, snowmen); glow = null;
+      today = look.day; snowmen = look.snowmen; worn = outfit(art, today, snowmen); glow = null; nightKey = "";
     }
-    g.drawImage(worn.ground, sx, sy, sw, sh, sx, sy, sw, sh); shore.draw(g, now, { x: camX, y: camY, w: vw, h: vh }); life.under(g, { x: camX, y: camY, w: vw, h: vh });
+    g.drawImage(worn.ground, sx, sy, sw, sh, sx, sy, sw, sh); shore.draw(g, now, view, lite); life.under(g, view);
     const caveX = (CAVE[0] + 1) * TILE, caveY = hill(caveX) - 12;
     if (sees(caveX - 8, caveY, 16, 4) && (!me || (me.t === 1 && held === null && !goal))) {
       const blink = now % 5600;
@@ -1502,7 +1607,9 @@ export function openTown(canvas: HTMLCanvasElement, art: Art, hooks: Hooks, visi
         g.fillStyle = "#6c5550"; g.fillRect(caveX - 4, caveY + 1, 1, 1); g.fillRect(caveX + 3, caveY + 1, 1, 1);
       }
     }
-    for (let y = Math.floor(camY / TILE); y <= (camY + vh) / TILE; y++) for (let x = Math.floor(camX / TILE); x <= (camX + vw) / TILE; x++) {
+    const ty0 = Math.max(0, Math.floor(camY / TILE)), ty1 = Math.min(H - 1, Math.floor((camY + vh) / TILE));
+    const tx0 = Math.max(0, Math.floor(camX / TILE)), tx1 = Math.min(W - 1, Math.floor((camX + vw) / TILE));
+    for (let y = ty0; y <= ty1; y++) for (let x = tx0; x <= tx1; x++) {
       if (inTall(x, y)) grass(g, art, x, y, wind(x, y, now));
       else if (inShore(x, y) && Math.sin(now / 850 + x * 1.3 + y * 2.1) > 0.65) {
         // Gentle animated shimmer glints along the walkable water shore
@@ -1510,75 +1617,89 @@ export function openTown(canvas: HTMLCanvasElement, art: Art, hooks: Hooks, visi
         g.fillRect(x * TILE + 3 + ((x * 5 + y * 3) % 6), y * TILE + 6 + ((x + y * 4) % 6), 5, 1);
       }
     }
-    for (const [x, y, k] of FLOWERS) if (sees(x * TILE, y * TILE, 16, 16)) g.drawImage(art.tiles, at.flower[0] + (Math.floor(now / 260 + x) % 5) * 16, at.flower[1] + k * 16, 16, 16, x * TILE, y * TILE, 16, 16);
+    flowerGrid.query(view, visibleFlowers);
+    for (const [x, y, k] of visibleFlowers) g.drawImage(art.tiles, at.flower[0] + (Math.floor(now / 260 + x) % 5) * 16, at.flower[1] + k * 16, 16, 16, x * TILE, y * TILE, 16, 16);
     // the hidden Pokéballs, half covered by a tuft of their own
     for (const i of hidden) { const [x, y] = BALL_SPOTS[i]; if (!sees(x * TILE, y * TILE, 16, 16)) continue;
       if (inShore(x, y)) { waterRipple(g, x * TILE + 8, y * TILE + 11, ((now + i * 91) % 1600) / 1600, false); g.save(); g.beginPath(); g.rect(x * TILE, y * TILE, TILE, 9); g.clip(); pokeball(g, art, 0, x * TILE + 8, y * TILE + 9, 11); g.restore(); }
       else { shadow(g, x * TILE + 8, y * TILE + 13, 11); pokeball(g, art, 0, x * TILE + 8, y * TILE + 7, 11); grass(g, art, x, y, wind(x, y, now), true); }
     }
-    for (const [i, [x, y]] of lilies.entries()) if (Math.sin(now / 1400 + i * 2) > 0.7) { g.fillStyle = "rgb(240 240 244 / .5)"; g.fillRect(x * TILE - 9, y * TILE + 3, 7, 1); g.fillRect(x * TILE - 5, y * TILE + 5, 4, 1); }
+    lilyGrid.query(view, visibleLilies, 12);
+    for (const [i, x, y] of visibleLilies) if (Math.sin(now / 1400 + i * 2) > 0.7) { g.fillStyle = "rgb(240 240 244 / .5)"; g.fillRect(x * TILE - 9, y * TILE + 3, 7, 1); g.fillRect(x * TILE - 5, y * TILE + 5, 4, 1); }
 
-    // Expanding pixel water ripple rings when wading through the shallow shoreline
-    ripples = ripples.filter((r) => now - r.at < 520);
+    // Expanding pixel water ripple rings when wading through the shallow shoreline (zero-alloc compact + frustum-culled)
+    compactInPlace(ripples, (r) => now - r.at < 520);
     for (const r of ripples) {
       const q = (now - r.at) / 520;
-      if (q < 0) continue;
+      if (q < 0 || !pointInFrustum(view, r.x, r.y, 20)) continue;
       waterRipple(g, r.x, r.y, q, false);
       if (r.splash) waterSplash(g, r.x, r.y - 2, q, false);
     }
 
-    dusts = dusts.filter((p) => now - p.at < 320);
+    compactInPlace(dusts, (p) => now - p.at < 320);
     for (const p of dusts) {
       const q = (now - p.at) / 320;
       if (q < 0) continue;
-      dustCloud(g, p.x + p.dx * q, p.y + p.dy * q, q);
+      const px = p.x + p.dx * q, py = p.y + p.dy * q;
+      if (!pointInFrustum(view, px, py, 10)) continue;
+      dustCloud(g, px, py, q);
     }
 
-    motes = motes.filter((m) => now - m.at < 360);
+    compactInPlace(motes, (m) => now - m.at < 360);
     for (const m of motes) {
       const q = (now - m.at) / 360;
-      if (q < 0) continue;
+      if (q < 0 || !pointInFrustum(view, m.x, m.y, 12)) continue;
       auraMote(g, m.x, m.y, q, m.bolt);
     }
 
-    flaps = flaps.filter((f) => now - f.at < 340);
+    compactInPlace(flaps, (f) => now - f.at < 340);
     for (const f of flaps) {
       const q = (now - f.at) / 340;
-      if (q < 0) continue;
+      if (q < 0 || !pointInFrustum(view, f.x, f.y, 18)) continue;
       flapPuff(g, f.x, f.y, q, f.span);
     }
 
     marker.draw(g, now);
     ambient.draw(g, now, (x, y) => sees(x - 16, y - 30, 32, 32));
-    const list: Item[] = [];
-    for (const t of standing) {
-      const a = at[t.art], x = Math.round(t.x - a[2] / 2), y = t.y - a[3];
-      if (!sees(x, y, a[2], a[3])) continue;
-      const lean = TREES.has(t.art) ? gust(t.x / TILE, t.y / TILE, now) : 0, crown = a[3] - 10;
+    renderList.length = 0;
+    const list = renderList;
+    standingGrid.query(view, visibleStanding);
+    for (const t of visibleStanding) {
+      const a = t.a, x = t.drawX, y = t.drawY;
+      const lean = t.isTree ? gust(t.x / TILE, t.y / TILE, now) : 0, crown = a[3] - 10;
       list.push({ y: t.y - 2, draw: () => {
-        if (!lean) { g.drawImage(worn.tiles, a[0] + (t.art === "fountain" ? (Math.floor(now / 170) % 3) * 48 : 0), a[1], a[2], a[3], x, y, a[2], a[3]); return; }
+        if (!lean) { g.drawImage(worn.tiles, a[0] + (t.isFountain ? (Math.floor(now / 170) % 3) * 48 : 0), a[1], a[2], a[3], x, y, a[2], a[3]); return; }
         g.drawImage(worn.tiles, a[0], a[1] + crown, a[2], 10, x, y + crown, a[2], 10); g.drawImage(worn.tiles, a[0], a[1], a[2], crown, x + lean, y, a[2], crown);
       } });
     }
     for (const p of worn.props) if (sees(p.x - p.w, p.y - p.h, p.w * 2, p.h + 4)) list.push({ y: p.y, draw: () => p.draw(g, now) });
     const everyone: Someone[] = [...locals.filter((l) => !l.inside || now - l.inside < DOORWAY), ...others.values(), ...(me ? [me] : [])];
-    for (const s of everyone) { const p = place(s); if (!sees(p.x - 60, p.y - 60, 136, 136)) continue; list.push({ y: p.y + 16 + (s === me ? 0.5 : 0), draw: () => { const l = s as Partial<Local>, seen = s.left ? clamp(1 - (now - s.left) / COME, 0, 1) : s.met ? clamp((now - s.met) / COME, 0, 1) : l.inside ? 1 - (now - l.inside) / DOORWAY : l.came ? clamp((now - l.came) / DOORWAY, 0, 1) : 1; stand(s, now, seen); } }); mates(s, now, list); }
+    for (const s of everyone) {
+      const p = place(s);
+      if (sees(p.x - 24, p.y - 36, 64, 64)) {
+        list.push({ y: p.y + 16 + (s === me ? 0.5 : 0), draw: () => { const l = s as Partial<Local>, seen = s.left ? clamp(1 - (now - s.left) / COME, 0, 1) : s.met ? clamp((now - s.met) / COME, 0, 1) : l.inside ? 1 - (now - l.inside) / DOORWAY : l.came ? clamp((now - l.came) / DOORWAY, 0, 1) : 1; stand(s, now, seen); } });
+      }
+      if (s.team.length && sees(p.x - 160, p.y - 160, 336, 336)) mates(s, now, list, view, lite);
+    }
     if (wild) { const w = wild; list.push({ y: w.y * TILE + 15.8, draw: () => found(w, now) }); }
-    for (const l of farewell.now(now)) list.push({ y: l.y, draw: () => {
-      const lMon = monsters[l.monster], sz = overworldSize(lMon.height, lMon.dex), body = () => beast(g, art, l.monster, l.dir, l.frame, snap(l.x), snap(l.y - l.high), 1);
-      g.globalAlpha = l.alpha; if (l.flies || !sinks(l.x, l.y, sz)) shadow(g, snap(l.x), snap(l.y) - 2, Math.max(7, Math.round(sz * 0.56 - l.high * 0.1))); if (l.flies) body(); else wade(l.x, l.y, sz, now, body); g.globalAlpha = 1;
-    } });
-    const view = { x: camX, y: camY, w: vw, h: vh };
+    for (const l of farewell.now(now)) {
+      const lMon = monsters[l.monster], sz = overworldSize(lMon.height, lMon.dex);
+      if (!sees(l.x - sz, l.y - l.high - sz - 8, sz * 2, sz * 2 + 16)) continue;
+      list.push({ y: l.y, draw: () => {
+        const body = () => beast(g, art, l.monster, l.dir, l.frame, snap(l.x), snap(l.y - l.high), 1);
+        g.globalAlpha = l.alpha; if (l.flies || !sinks(l.x, l.y, sz)) shadow(g, snap(l.x), snap(l.y) - 2, Math.max(7, Math.round(sz * 0.56 - l.high * 0.1))); if (l.flies) body(); else wade(l.x, l.y, sz, now, body); g.globalAlpha = 1;
+      } });
+    }
     list.push(...life.among(g, now, view, look.night, everyone.map((s) => { const p = place(s); return [p.x + 8, p.y + 14] as const; }), today));
     list.sort((a, b) => a.y - b.y); for (const i of list) i.draw();
-    const mine = me && place(me); worn.over(g, now, mine && [mine.x + 8, mine.y + 14]); life.above(g, now, view, look.night, today);
+    const mine = me && place(me); worn.over(g, now, mine && [mine.x + 8, mine.y + 14], view); life.above(g, now, view, look.night, today, lite);
 
-    puffs = puffs.filter((p) => now - p.at < 460);
+    compactInPlace(puffs, (p) => now - p.at < 460);
     for (const p of puffs) {
       const q = (now - p.at) / 460;
-      if (q < 0) continue;
-      g.globalAlpha = q > 0.7 ? (1 - q) / 0.3 : 1;
       const cx = p.x * TILE + 7, cy = p.y * TILE + 9;
+      if (q < 0 || !pointInFrustum(view, cx, cy, 18)) continue;
+      g.globalAlpha = q > 0.7 ? (1 - q) / 0.3 : 1;
       grassLeaf(g, cx - 2 - q * 7, cy - Math.sin(q * Math.PI) * 8 + q * 2, false);
       grassLeaf(g, cx + 2 + q * 7, cy - Math.sin(q * Math.PI) * 7 + q * 3, true);
       if ((p.seed & 1) === 0) grassLeaf(g, cx + Math.sin(q * 5) * 3, cy - 2 - Math.sin(q * Math.PI) * 10, q > 0.5);
@@ -1586,16 +1707,16 @@ export function openTown(canvas: HTMLCanvasElement, art: Art, hooks: Hooks, visi
     }
 
     if (look.dim && look.night < 1) { g.fillStyle = `rgb(12 12 15 / ${0.22 * (1 - look.night)})`; g.fillRect(camX, camY, vw, vh); }
-    if (look.night) evening(look.night);
+    if (look.night) evening(look.night, view, lite);
     else { const ox = Math.floor(now / 90) % CLOUDS, oy = Math.floor(now / 260) % CLOUDS; for (let y = Math.floor((camY - oy) / CLOUDS) * CLOUDS + oy; y < camY + vh; y += CLOUDS) for (let x = Math.floor((camX - ox) / CLOUDS) * CLOUDS + ox; x < camX + vw; x += CLOUDS) g.drawImage(art.clouds, x, y); }
-    worn.lit(g, now, look.night); life.after(g, now, view, look.night, today, look.shells);
+    worn.lit(g, now, look.night, view); life.after(g, now, view, look.night, today, look.shells);
 
-    for (const i of hidden) { const [x, y] = BALL_SPOTS[i], q = (now / 2600 + i * 0.37) % 1; if (q < 0.16) sparkStar(g, x * TILE + 11, y * TILE + 4, q < 0.05 || q > 0.11 ? 1 : 2); }
-    gains = gains.filter((p) => now - p.at < 760);
-    for (const p of gains) { const q = (now - p.at) / 760, up = Math.sin(Math.min(1, q * 1.25) * Math.PI * 0.5) * 22; g.globalAlpha = q > 0.75 ? (1 - q) * 4 : 1; pokeball(g, art, Math.floor(q * 12) % 4, p.x, p.y - 8 - up, 13); for (let i = 0; i < 4; i++) { const a = i * (Math.PI / 2) + 0.8, r = 6 + q * 12; sparkStar(g, p.x + Math.cos(a) * r, p.y - 8 - up + Math.sin(a) * r, q < 0.5 ? 2 : 1); } g.globalAlpha = 1; }
+    for (const i of hidden) { const [x, y] = BALL_SPOTS[i], sx0 = x * TILE + 11, sy0 = y * TILE + 4; if (!pointInFrustum(view, sx0, sy0, 8)) continue; const q = (now / 2600 + i * 0.37) % 1; if (q < 0.16) sparkStar(g, sx0, sy0, q < 0.05 || q > 0.11 ? 1 : 2); }
+    compactInPlace(gains, (p) => now - p.at < 760);
+    for (const p of gains) { const q = (now - p.at) / 760, up = Math.sin(Math.min(1, q * 1.25) * Math.PI * 0.5) * 22; if (!pointInFrustum(view, p.x, p.y - 8 - up, 28)) continue; g.globalAlpha = q > 0.75 ? (1 - q) * 4 : 1; pokeball(g, art, Math.floor(q * 12) % 4, p.x, p.y - 8 - up, 13); for (let i = 0; i < 4; i++) { const a = i * (Math.PI / 2) + 0.8, r = 6 + q * 12; sparkStar(g, p.x + Math.cos(a) * r, p.y - 8 - up + Math.sin(a) * r, q < 0.5 ? 2 : 1); } g.globalAlpha = 1; }
     if (evolution && me && now - evolution.at < 2100) {
       const pos = mateSpots(me, now).find((m) => m.slot === evolution!.slot);
-      if (pos) for (let i = 0; i < 12; i++) {
+      if (pos && pointInFrustum(view, pos.x, pos.y - 17, 36)) for (let i = 0; i < 12; i++) {
         const q = (now - evolution.at) / 2100, a = i * Math.PI / 6 + q * Math.PI * 3;
         const radius = 5 + 23 * Math.sin(q * Math.PI);
         sparkStar(g, pos.x + Math.cos(a) * radius, pos.y - 17 + Math.sin(a) * radius, q < 0.55 ? 2 : 1);
@@ -1603,7 +1724,9 @@ export function openTown(canvas: HTMLCanvasElement, art: Art, hooks: Hooks, visi
     }
 
     for (const s of everyone) {
-      const p = place(s), q = (now - s.act) / ACT, a = doing(s), shock = now - s.alert, x = Math.round(p.x + 1), y = Math.round(p.y - head(s) - 10);
+      const p = place(s);
+      if (!sees(p.x - 28, p.y - 48, 72, 72)) continue;
+      const q = (now - s.act) / ACT, a = doing(s), shock = now - s.alert, x = Math.round(p.x + 1), y = Math.round(p.y - head(s) - 10);
       if (q >= 0 && q < 1 && a) flyBits(g, a.bit, a.path, q, p.x + 8, p.y, s.dir === 1 ? 1 : s.dir === 2 ? 2 : s.lookX, art);
       if (shock >= 0 && shock < 1250) {
         const bounce = shock < 180 ? Math.round(Math.sin((shock / 180) * Math.PI) * 5) : 0, k = shock < 140 ? spring(shock / 140) : shock > 1090 ? 1 - ((shock - 1090) / 160) ** 2 : 1;
@@ -1611,8 +1734,9 @@ export function openTown(canvas: HTMLCanvasElement, art: Art, hooks: Hooks, visi
       }
     }
 
-    if (me) { const p = place(me); lens.draw(g, now, { ...view, scale }, look.night, today, Boolean(wild) || reading, [p.x + 8, p.y + 14], now - seenAt); seenAt = now; }
-    dots(0, 0, canvas.width, canvas.height);
+    if (me && !lite) { const p = place(me); lens.draw(g, now, { ...view, scale }, look.night, today, Boolean(wild) || reading, [p.x + 8, p.y + 14], now - seenAt); }
+    seenAt = now;
+    if (!lite) dots(0, 0, canvas.width, canvas.height);
     horizon();
     if (edge) { g.setTransform(1, 0, 0, 1, 0, 0); g.globalCompositeOperation = "destination-in"; g.drawImage(edge, 0, 0); g.globalCompositeOperation = "source-over"; }
 
@@ -1648,9 +1772,11 @@ export function openTown(canvas: HTMLCanvasElement, art: Art, hooks: Hooks, visi
   const tick = (now: number) => {
     if (stopped) return;
     frame = requestAnimationFrame(tick);
-    if (document.hidden || inBattle) { last = now; return; }
-    if (!visitor && now - last < 32) return;
-    const dt = Math.min(80, now - (last || now)); last = now;
+    if (document.hidden || inBattle || paused) { last = now; return; }
+    const rawDt = now - (last || now);
+    const dt = Math.min(80, rawDt); last = now;
+    if (!visitor) tourTime += dt;
+    else budget.sample(rawDt);
     if (scene === "town") {
       steer(dt, now); hunt(now); tickSocial(now); ambient.update(me, now);
       const room = wild && wild.phase !== "shock" ? 24 : 0;
@@ -1673,6 +1799,17 @@ export function openTown(canvas: HTMLCanvasElement, art: Art, hooks: Hooks, visi
     battle(active: boolean) {
       inBattle = active;
       if (active) { goal = null; held = null; run = false; if (me) me.queue = []; }
+    },
+    pause(active: boolean) {
+      if (paused === active) return;
+      paused = active;
+      if (paused) {
+        cancelAnimationFrame(frame);
+        frame = 0;
+      } else if (!stopped && !frame) {
+        last = 0;
+        frame = requestAnimationFrame(tick);
+      }
     },
     stop: () => { stopped = true; cancelAnimationFrame(frame); ambient.stop(); if (scene === "town" && !arrive) store(); },
     press: (dir: Dir | null) => { held = dir; if (dir !== null) startleSocial(performance.now()); },
