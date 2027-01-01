@@ -66,7 +66,7 @@ export function Photos({ items, notes = false }: { items: Achievement[]; notes?:
                 {shown.awards && shown.awards.length > 0 && (
                   <ul
                     aria-label="Honors and awards"
-                    className="order-3 grid w-full grid-cols-2 gap-x-3 gap-y-2 border-t border-line pt-3 sm:grid-cols-3 lg:order-2 lg:w-auto lg:flex-1 lg:border-t-0 lg:pt-0"
+                    className="order-3 grid w-full grid-cols-2 items-center gap-x-4 gap-y-2.5 border-t border-line pt-3 sm:grid-cols-3 lg:order-2 lg:w-auto lg:flex-1 lg:border-t-0 lg:pt-0"
                   >
                     {shown.awards.map((aw) => (
                       <li key={aw.title} className="flex items-center justify-center">

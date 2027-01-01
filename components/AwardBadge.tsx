@@ -56,14 +56,15 @@ export function AwardBadge({
   compact?: boolean;
   className?: string;
 }) {
+  const cleanTitle = title.replace(/\s+/g, " ").trim();
   return (
     <span
       className={`inline-flex select-none items-center ${compact ? "gap-1" : "gap-1.5 py-0.5"} ${className}`}
-      aria-label={subtitle ? `${title} — ${subtitle}` : title}
+      aria-label={subtitle ? `${cleanTitle} — ${subtitle}` : cleanTitle}
     >
       <LaurelSprig compact={compact} />
       <span className="flex min-w-0 flex-col items-center text-center leading-tight">
-        <span className={`${compact ? "text-[10px] leading-[12.5px]" : "text-[11px]"} font-medium tracking-[-0.01em] text-ink`}>
+        <span className={`${compact ? "whitespace-pre-line text-[10px] leading-[12.5px]" : "text-[11px]"} font-medium tracking-[-0.01em] text-ink`}>
           {title}
         </span>
         {subtitle && (
